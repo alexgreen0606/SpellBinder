@@ -1,0 +1,208 @@
+import Foundation
+
+/// Talks to the Scryfall API (https://scryfall.com/docs/api).
+nonisolated enum ScryfallClient {
+    /// One printing of a card.
+    struct CardResult: Decodable, Identifiable, Sendable {
+        let id: UUID
+        /// The card's official name, shared by every printing.
+        let name: String
+        /// The name this printing shows, which can differ from the official one: “SpongeBob
+        /// SquarePants” is a printing of “Jodah, the Unifier”.
+        let printedName: String
+        /// Every side that has its own image: one for most cards, two for double-faced cards.
+        let faces: [CardFace]
+        /// Shared by every printing of the same card.
+        let oracleID: UUID?
+        let setName: String
+        /// Unique within a set. Usually a number, but can have letters or symbols too.
+        let collectorNumber: String
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, flavorName, oracleId, setName, collectorNumber, illustrationId, imageUris, cardFaces
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let id = try container.decode(UUID.self, forKey: .id)
+            let name = try container.decode(String.self, forKey: .name)
+            let sides = try container.decodeIfPresent([Side].self, forKey: .cardFaces) ?? []
+
+            self.id = id
+            // Both sides of a reversible card have the same name.
+            self.name = Self.combinedName(of: sides.map(\.name)) ?? name
+            printedName = try container.decodeIfPresent(String.self, forKey: .flavorName)
+                ?? Self.combinedName(of: sides.map(\.printedName))
+                ?? name
+            setName = try container.decode(String.self, forKey: .setName)
+            collectorNumber = try container.decode(String.self, forKey: .collectorNumber)
+            // Reversible cards only have an oracle ID on their faces.
+            oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
+                ?? sides.first?.oracleId
+
+            if let images = try container.decodeIfPresent(ImageURIs.self, forKey: .imageUris) {
+                let illustrationID = try container.decodeIfPresent(UUID.self, forKey: .illustrationId)
+                faces = [
+                    CardFace(
+                        id: "\(id)-0",
+                        name: printedName,
+                        illustrationID: illustrationID,
+                        images: images
+                    )
+                ]
+            } else {
+                // Cards with two physical sides have an image per face instead of a shared one.
+                faces = sides.enumerated().compactMap { index, side in
+                    side.imageUris.map {
+                        CardFace(
+                            id: "\(id)-\(index)",
+                            name: side.printedName,
+                            illustrationID: side.illustrationId,
+                            images: $0
+                        )
+                    }
+                }
+            }
+        }
+
+        /// The sides' names joined like in an official name, or just one if they're all the same.
+        private static func combinedName(of names: [String]) -> String? {
+            guard Set(names).count > 1 else { return names.first }
+            return names.joined(separator: " // ")
+        }
+
+        private struct Side: Decodable {
+            let name: String
+            let flavorName: String?
+            let oracleId: UUID?
+            let illustrationId: UUID?
+            let imageUris: ImageURIs?
+
+            var printedName: String { flavorName ?? name }
+        }
+    }
+
+    struct CardFace: Identifiable, Sendable {
+        let id: String
+        let name: String
+        /// Shared by every printing that uses the same artwork.
+        let illustrationID: UUID?
+        let images: ImageURIs
+    }
+
+    struct ImageURIs: Decodable, Sendable {
+        let normal: URL
+        let large: URL
+    }
+
+    struct CardPage: Decodable, Sendable {
+        let data: [CardResult]
+        /// The next page of results, if there is one.
+        let nextPage: URL?
+    }
+
+    /// The first page of cards whose name contains every word in `name`: exact matches first, then
+    /// most popular.
+    ///
+    /// Only includes cards with at least one of `colors`, or only colorless cards if it's empty.
+    /// Includes every card if it's `nil`.
+    @concurrent
+    static func searchCards(
+        named name: String,
+        colors: Set<ManaColor>?
+    ) async throws -> CardPage {
+        let words = searchWords(in: name)
+        guard !words.isEmpty else { return CardPage(data: [], nextPage: nil) }
+
+        var filters = words.map { "name:\($0)" }
+        if let colors {
+            filters.append(colorFilter(for: colors))
+        }
+        let query = filters.joined(separator: " ")
+        let page = try await page(at: searchURL(query: query, order: "edhrec"))
+
+        let isExactMatch = { (card: CardResult) in
+            searchWords(in: card.name) == words || searchWords(in: card.printedName) == words
+        }
+        return CardPage(
+            data: page.data.filter(isExactMatch) + page.data.filter { !isExactMatch($0) },
+            nextPage: page.nextPage
+        )
+    }
+
+    /// The first page of a card's printings, newest first, with one printing per distinct artwork.
+    static func artVariants(oracleID: UUID) async throws -> CardPage {
+        try await printings(oracleID: oracleID, unique: "art")
+    }
+
+    /// All of a card's printings, newest first.
+    @concurrent
+    static func allPrintings(oracleID: UUID) async throws -> [CardResult] {
+        var page = try await printings(oracleID: oracleID, unique: "prints")
+        var cards = page.data
+        // Basic lands have enough printings to need several pages.
+        while let nextPage = page.nextPage {
+            try await Task.sleep(for: .milliseconds(500))
+            page = try await self.page(at: nextPage)
+            cards += page.data
+        }
+        return cards
+    }
+
+    private static func printings(oracleID: UUID, unique: String) async throws -> CardPage {
+        let query = "oracleid:\(oracleID.uuidString.lowercased())"
+        return try await page(at: searchURL(query: query, order: "released", unique: unique))
+    }
+
+    @concurrent
+    static func page(at url: URL) async throws -> CardPage {
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200:
+            break
+        case 404:
+            // Scryfall reports "no matches" as a 404.
+            return CardPage(data: [], nextPage: nil)
+        default:
+            throw URLError(.badServerResponse)
+        }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(CardPage.self, from: data)
+    }
+
+    private static func searchURL(query: String, order: String, unique: String = "cards") -> URL {
+        URL(string: "https://api.scryfall.com/cards/search")!.appending(queryItems: [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "order", value: order),
+            URLQueryItem(name: "unique", value: unique),
+        ])
+    }
+
+    private static func colorFilter(for colors: Set<ManaColor>) -> String {
+        guard !colors.isEmpty else { return "color=colorless" }
+
+        let terms = ManaColor.allCases.filter(colors.contains).map { color in
+            switch color {
+            case .white: "color:w"
+            case .blue: "color:u"
+            case .black: "color:b"
+            case .red: "color:r"
+            case .green: "color:g"
+            }
+        }
+        return "(\(terms.joined(separator: " or ")))"
+    }
+
+    /// Splits a name into plain words so punctuation is never read as Scryfall search syntax.
+    private static func searchWords(in name: String) -> [String] {
+        name.lowercased()
+            .filter { $0 != "'" && $0 != "’" }
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+    }
+}
