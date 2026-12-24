@@ -14,12 +14,19 @@ nonisolated enum ScryfallClient {
         let faces: [CardFace]
         /// Shared by every printing of the same card.
         let oracleID: UUID?
+        let setCode: String
         let setName: String
         /// Unique within a set. Usually a number, but can have letters or symbols too.
         let collectorNumber: String
+        let language: CardLanguage
+        /// The finishes this printing comes in, in the order of `CardFinish.allCases`.
+        let finishes: [CardFinish]
+        /// The market price in US dollars of each finish that has one.
+        let prices: [CardFinish: Decimal]
 
         private enum CodingKeys: String, CodingKey {
-            case id, name, flavorName, oracleId, setName, collectorNumber, illustrationId, imageUris, cardFaces
+            case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
+            case illustrationId, imageUris, cardFaces
         }
 
         init(from decoder: any Decoder) throws {
@@ -34,8 +41,13 @@ nonisolated enum ScryfallClient {
             printedName = try container.decodeIfPresent(String.self, forKey: .flavorName)
                 ?? Self.combinedName(of: sides.map(\.printedName))
                 ?? name
+            setCode = try container.decode(String.self, forKey: .set)
             setName = try container.decode(String.self, forKey: .setName)
             collectorNumber = try container.decode(String.self, forKey: .collectorNumber)
+            language = CardLanguage(code: try container.decode(String.self, forKey: .lang))
+            let finishNames = try container.decode([String].self, forKey: .finishes)
+            finishes = CardFinish.allCases.filter { finishNames.contains($0.rawValue) }
+            prices = try container.decode(Prices.self, forKey: .prices).byFinish
             // Reversible cards only have an oracle ID on their faces.
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
                 ?? sides.first?.oracleId
@@ -69,6 +81,19 @@ nonisolated enum ScryfallClient {
         private static func combinedName(of names: [String]) -> String? {
             guard Set(names).count > 1 else { return names.first }
             return names.joined(separator: " // ")
+        }
+
+        /// Scryfall sends prices as text, or `null` if it doesn't know them.
+        private struct Prices: Decodable {
+            let usd: String?
+            let usdFoil: String?
+            let usdEtched: String?
+
+            var byFinish: [CardFinish: Decimal] {
+                [.regular: usd, .foil: usdFoil, .etched: usdEtched].compactMapValues { price in
+                    price.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
+                }
+            }
         }
 
         private struct Side: Decodable {
@@ -147,6 +172,20 @@ nonisolated enum ScryfallClient {
             cards += page.data
         }
         return cards
+    }
+
+    /// The languages that a printing comes in: English first, then by name.
+    @concurrent
+    static func languages(of card: CardResult) async throws -> [CardLanguage] {
+        let query = "set:\"\(card.setCode)\" cn:\"\(card.collectorNumber)\" lang:any"
+        let page = try await page(at: searchURL(query: query, order: "released", unique: "prints"))
+        let languages = Set(page.data.map(\.language)).union([card.language])
+        return languages.sorted { first, second in
+            if first == .english || second == .english {
+                return first == .english && second != .english
+            }
+            return first.name.localizedStandardCompare(second.name) == .orderedAscending
+        }
     }
 
     private static func printings(oracleID: UUID, unique: String) async throws -> CardPage {

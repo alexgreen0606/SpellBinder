@@ -1,7 +1,15 @@
 import SwiftUI
 
-/// A large card hovering over the dimmed screen, followed by its other face and artworks in a
-/// horizontal scroll. Tapping anywhere closes it.
+/// What a large card can be swiped to.
+enum CardDetailVariants {
+    /// The card's other face, then its other artworks.
+    case artworks
+    /// The front of every printing in the same order as `CardVariantPicker`, with the card among them.
+    case printings
+}
+
+/// A large card hovering over the dimmed screen, in a horizontal scroll with its variants. Tapping
+/// anywhere closes it.
 ///
 /// The card zooms out of `sourceFrame` when the view appears and back into it on close, so present
 /// this view without an animation and over a clear background.
@@ -13,6 +21,7 @@ struct CardDetailView: View {
     }
 
     let card: ScryfallClient.CardResult
+    let variants: CardDetailVariants
     /// Where the card sits on the presenting screen, in global coordinates. Fades instead if `nil`.
     let sourceFrame: CGRect?
     /// The card's image if it has already loaded, so the zoom never starts from a blank card.
@@ -39,6 +48,7 @@ struct CardDetailView: View {
 
     init(
         card: ScryfallClient.CardResult,
+        variants: CardDetailVariants = .artworks,
         sourceFrame: CGRect?,
         image: Image?,
         isSourceHidden: Binding<Bool>,
@@ -46,15 +56,17 @@ struct CardDetailView: View {
         onClose: @escaping () -> Void
     ) {
         self.card = card
+        self.variants = variants
         self.sourceFrame = sourceFrame
         self.image = image
         _isSourceHidden = isSourceHidden
         self.onCardChange = onCardChange
         self.onClose = onClose
-        _faces = State(initialValue: card.faces)
-        _currentFaceID = State(initialValue: card.faces.first?.id)
+        let faces = variants == .artworks ? card.faces : Array(card.faces.prefix(1))
+        _faces = State(initialValue: faces)
+        _currentFaceID = State(initialValue: faces.first?.id)
         _cardsByFaceID = State(
-            initialValue: Dictionary(uniqueKeysWithValues: card.faces.map { ($0.id, card) })
+            initialValue: Dictionary(uniqueKeysWithValues: faces.map { ($0.id, card) })
         )
         _sourceCard = State(initialValue: card)
     }
@@ -125,8 +137,13 @@ struct CardDetailView: View {
                     .frame(width: cardWidth)
                     .opacity(showsNeighbors || face.id == currentFaceID ? 1 : 0)
                 }
-                variantStatus
-                    .opacity(showsNeighbors ? 1 : 0)
+                if variantState != .loaded {
+                    variantStatus
+                        // The stack assumes that everything in it is as wide as what it has shown so far.
+                        // Anything else moves the current card when others are added before it.
+                        .frame(width: cardWidth, alignment: .leading)
+                        .opacity(showsNeighbors ? 1 : 0)
+                }
             }
             .scrollTargetLayout()
             .frame(height: size.height)
@@ -198,20 +215,40 @@ struct CardDetailView: View {
 
         variantState = .loading
         do {
-            var page = try await ScryfallClient.artVariants(oracleID: oracleID)
-            appendNewArtworks(from: page.data)
-
-            // Basic lands have enough artworks to need several pages.
-            while let nextPage = page.nextPage {
-                try await Task.sleep(for: .milliseconds(500))
-                page = try await ScryfallClient.page(at: nextPage)
-                appendNewArtworks(from: page.data)
+            switch variants {
+            case .artworks:
+                try await loadArtworks(oracleID: oracleID)
+            case .printings:
+                showPrintings(try await ScryfallClient.allPrintings(oracleID: oracleID))
             }
             variantState = .loaded
         } catch {
             guard !Task.isCancelled else { return }
             variantState = .failed
         }
+    }
+
+    private func loadArtworks(oracleID: UUID) async throws {
+        var page = try await ScryfallClient.artVariants(oracleID: oracleID)
+        appendNewArtworks(from: page.data)
+
+        // Basic lands have enough artworks to need several pages.
+        while let nextPage = page.nextPage {
+            try await Task.sleep(for: .milliseconds(500))
+            page = try await ScryfallClient.page(at: nextPage)
+            appendNewArtworks(from: page.data)
+        }
+    }
+
+    /// Puts the other printings around the card, which stays where it is on screen.
+    private func showPrintings(_ printings: [ScryfallClient.CardResult]) {
+        guard printings.contains(where: { $0.id == card.id }) else { return }
+        for printing in printings {
+            if let face = printing.faces.first {
+                cardsByFaceID[face.id] = printing
+            }
+        }
+        faces = printings.compactMap(\.faces.first)
     }
 
     /// Adds only faces whose artwork isn't already shown.

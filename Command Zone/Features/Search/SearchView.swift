@@ -20,21 +20,11 @@ struct SearchView: View {
         )
     }
 
-    private var colorFilterPlacement: ToolbarItemPlacement {
-        #if os(macOS)
-        .navigation
-        #else
-        .topBarLeading
-        #endif
-    }
-
     var body: some View {
         NavigationStack {
             content
-                #if !os(visionOS)
                 // Avoids a hard-edged band behind the glass toolbar, but keeps the status bar readable.
                 .scrollEdgeEffectStyle(.soft, for: .top)
-                #endif
                 .searchable(text: $searchText, prompt: category.searchPrompt)
                 .searchFocused($isSearchFocused)
                 // Keeps the toolbar visible while searching.
@@ -47,13 +37,21 @@ struct SearchView: View {
                         categoryPicker
                     }
                     if Self.isColorFilterEnabled {
-                        ToolbarItem(placement: colorFilterPlacement) {
+                        ToolbarItem(placement: .topBarLeading) {
                             ColorFilterBar(selection: $selectedColors)
                         }
                     }
                 }
         }
-        .cardDetail($tappedCard, isSourceHidden: $isTappedCardHidden)
+        .cardDetail($tappedCard, isSourceHidden: $isTappedCardHidden) { variant in
+            search.showVariant(variant)
+        }
+    }
+
+    /// The card that the grid shows where the tapped one was, which changes when the user swipes to
+    /// another variant.
+    private var tappedCardID: UUID? {
+        tappedCard.map { search.shownVariant(of: $0.card).id }
     }
 
     private var categoryPicker: some View {
@@ -75,14 +73,14 @@ struct SearchView: View {
             CardSearchResults(
                 search: search,
                 query: query,
-                hiddenCardID: isTappedCardHidden ? tappedCard?.id : nil
+                hiddenCardID: isTappedCardHidden ? tappedCardID : nil
             ) { card, frame, image in
                 isSearchFocused = false
                 withTransaction(\.disablesAnimations, true) {
                     tappedCard = TappedCard(card: card, frame: frame, image: image)
                 }
             } onMove: { card, frame in
-                if tappedCard?.id == card.id {
+                if tappedCardID == card.id {
                     tappedCard?.frame = frame
                 }
             }

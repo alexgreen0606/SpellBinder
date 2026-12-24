@@ -8,6 +8,8 @@ struct CardGrid: View {
     static let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: 3)
 
     let firstPage: ScryfallClient.CardPage
+    /// The printings to show in place of cards, by oracle ID.
+    let variants: [UUID: ScryfallClient.CardResult]
     /// The card to leave a gap for while it's shown elsewhere.
     let hiddenCardID: UUID?
     /// The card that goes on top of the others when they're stacked. The grid starts scrolled to it.
@@ -26,6 +28,7 @@ struct CardGrid: View {
 
     init(
         firstPage: ScryfallClient.CardPage,
+        variants: [UUID: ScryfallClient.CardResult] = [:],
         hiddenCardID: UUID? = nil,
         stack: TappedCard? = nil,
         isStacked: Bool = false,
@@ -33,6 +36,7 @@ struct CardGrid: View {
         onMove: @escaping (ScryfallClient.CardResult, CGRect) -> Void = { _, _ in }
     ) {
         self.firstPage = firstPage
+        self.variants = variants
         self.hiddenCardID = hiddenCardID
         self.stack = stack
         self.isStacked = isStacked
@@ -57,7 +61,8 @@ struct CardGrid: View {
         ScrollView {
             LazyVGrid(columns: Self.columns, spacing: Self.spacing) {
                 Section {
-                    ForEach(cards) { card in
+                    ForEach(cards) { result in
+                        let card = result.oracleID.flatMap { variants[$0] } ?? result
                         CardGridItem(
                             card: card,
                             placeholder: card.id == stack?.card.id ? stack?.image : nil
@@ -66,6 +71,8 @@ struct CardGrid: View {
                         } onMove: { frame in
                             onMove(card, frame)
                         }
+                        // Forgets the previous card's image.
+                        .id(card.id)
                         .opacity(card.id == hiddenCardID ? 0 : 1)
                         .visualEffect { [stackFrame = isStacked ? stack?.frame : nil] content, proxy in
                             content.offset(Self.offset(from: proxy.frame(in: .global), to: stackFrame))

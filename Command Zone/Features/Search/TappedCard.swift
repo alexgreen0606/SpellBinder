@@ -22,12 +22,14 @@ extension View {
     func cardDetail(
         _ tappedCard: Binding<TappedCard?>,
         isSourceHidden: Binding<Bool>,
+        variants: CardDetailVariants = .artworks,
         onCardChange: ((ScryfallClient.CardResult) -> Void)? = nil
     ) -> some View {
         modifier(
             CardDetailPresentation(
                 tappedCard: tappedCard,
                 isSourceHidden: isSourceHidden,
+                variants: variants,
                 onCardChange: onCardChange
             )
         )
@@ -37,28 +39,22 @@ extension View {
 private struct CardDetailPresentation: ViewModifier {
     @Binding var tappedCard: TappedCard?
     @Binding var isSourceHidden: Bool
+    let variants: CardDetailVariants
     let onCardChange: ((ScryfallClient.CardResult) -> Void)?
 
     func body(content: Content) -> some View {
         content
-            #if os(macOS)
-            .overlay {
-                if let tappedCard {
-                    detail(for: tappedCard)
-                }
-            }
-            #else
             // Unlike an overlay, a clear cover also sits above the tab bar.
             .fullScreenCover(item: $tappedCard) { tappedCard in
                 detail(for: tappedCard)
                     .presentationBackground(.clear)
             }
-            #endif
     }
 
     private func detail(for tappedCard: TappedCard) -> some View {
         CardDetailView(
             card: tappedCard.card,
+            variants: variants,
             sourceFrame: tappedCard.frame,
             image: tappedCard.image,
             isSourceHidden: $isSourceHidden,

@@ -14,16 +14,10 @@ struct CollectionView: View {
                             isAdding = true
                         }
                     }
-                    #if !os(macOS)
-                    .matchedTransitionSource(id: "add", in: namespace)
-                    #endif
                 }
         }
         .sheet(isPresented: $isAdding) {
             AddToCollectionView()
-                #if !os(macOS)
-                .navigationTransition(.zoom(sourceID: "add", in: namespace))
-                #endif
         }
     }
 }

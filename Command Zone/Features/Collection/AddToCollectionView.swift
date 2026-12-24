@@ -26,10 +26,8 @@ struct AddToCollectionView: View {
     var body: some View {
         NavigationStack {
             content
-                #if !os(visionOS)
                 // The toolbar items are glass, so they don't need a background behind them.
                 .scrollEdgeEffectHidden(true, for: .top)
-                #endif
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -48,6 +46,7 @@ struct AddToCollectionView: View {
                     }
                 }
         }
+        .interactiveDismissDisabled()
     }
 
     private var categoryPicker: some View {

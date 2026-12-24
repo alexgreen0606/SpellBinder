@@ -2,9 +2,17 @@ import SwiftUI
 
 /// The card being added to the collection, and how to add it.
 struct CardDraft {
-    /// The chosen printing.
-    var card: ScryfallClient.CardResult?
-    var isFoil = false
+    /// The chosen printing. Changing it resets the finish and language to the new one's defaults.
+    var card: ScryfallClient.CardResult? {
+        didSet {
+            guard let card, card.id != oldValue?.id else { return }
+            language = card.language
+            // Regular, unless it doesn't come in that.
+            finish = card.finishes.first ?? .regular
+        }
+    }
+    var finish = CardFinish.regular
+    var language = CardLanguage.english
     var quantity = 1
 }
 
@@ -54,7 +62,12 @@ struct AddCardForm: View {
                         .safeAreaBar(edge: .top, spacing: 8) {
                             chosenCardNames
                         }
-                        .cardDetail($enlargedCard, isSourceHidden: $isChosenCardHidden) { printing in
+                        .glassPickerHost()
+                        .cardDetail(
+                            $enlargedCard,
+                            isSourceHidden: $isChosenCardHidden,
+                            variants: .printings
+                        ) { printing in
                             draft.card = printing
                         },
                     isShown: !isSearching
@@ -131,39 +144,30 @@ struct AddCardForm: View {
         .transition(.identity)
     }
 
-    /// The chosen card's names and set. Tapping it starts a search.
+    /// The chosen card's names. Tapping them starts a search.
     private var chosenCardNames: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button(action: beginSearch) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let card = draft.card {
-                        Text(card.printedName)
-                        if card.printedName != card.name {
-                            Text(card.name)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text("Search card name")
+        Button(action: beginSearch) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let card = draft.card {
+                    Text(card.printedName)
+                    if card.printedName != card.name {
+                        Text(card.name)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                } else {
+                    Text("Search card name")
+                        .foregroundStyle(.secondary)
                 }
-                .lineLimit(1)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .contentShape(.capsule)
             }
-            .buttonStyle(.plain)
-            .glassBackground(in: .capsule)
-
-            if let card = draft.card {
-                Text(verbatim: "\(card.setName) #\(card.collectorNumber)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-            }
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .contentShape(.capsule)
         }
+        .buttonStyle(.plain)
+        .glassBackground(in: .capsule)
         .padding(.horizontal)
     }
 
@@ -244,53 +248,101 @@ struct AddCardForm: View {
     private var fields: some View {
         Form {
             Section {
-                Toggle("Foil", isOn: $draft.isFoil)
-            } header: {
-                // A row would clip the card to the section's rounded corners.
-                if let card = draft.card {
-                    chosenCardImage(card)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0))
-                }
-            }
-            Section {
-                Stepper(value: $draft.quantity, in: 1...99) {
-                    LabeledContent("Quantity", value: draft.quantity, format: .number)
-                }
-            }
-            Section {
                 placeholderLink("Destination")
+            } header: {
+                // Rows would clip the card and the glass buttons to the section's rounded corners.
+                VStack(spacing: 20) {
+                    if let card = draft.card {
+                        VStack(alignment: .leading, spacing: 8) {
+                            chosenCardSet(card)
+                            chosenCard(card)
+                        }
+                    }
+                    quantityField
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0))
             }
         }
         .formStyle(.grouped)
     }
 
-    /// The card at the size it has in a grid. Tapping it shows it large.
-    private func chosenCardImage(_ card: ScryfallClient.CardResult) -> some View {
-        LazyVGrid(columns: CardGrid.columns) {
-            CardGridItem(
-                card: card,
-                placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil
-            ) { frame, image in
-                withTransaction(\.disablesAnimations, true) {
-                    enlargedCard = TappedCard(card: card, frame: frame, image: image)
+    /// The quantity in a row of its own, next to the buttons that change it.
+    private var quantityField: some View {
+        HStack(spacing: 12) {
+            LabeledContent("Quantity") {
+                Text(draft.quantity, format: .number)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    // Rolls the digits up or down to the new number.
+                    .contentTransition(.numericText(value: Double(draft.quantity)))
+                    .animation(reduceMotion ? nil : .snappy, value: draft.quantity)
+            }
+            .padding(.horizontal, FormRowStyle.inset)
+            .frame(maxWidth: .infinity, minHeight: FormRowStyle.height)
+            .background(FormRowStyle.background, in: .rect(cornerRadius: FormRowStyle.cornerRadius))
+            .accessibilityElement(children: .combine)
+            GlassStepper(title: "Quantity", value: $draft.quantity, range: 1...99)
+        }
+        .font(.body)
+        // Section headers dim the primary style.
+        .foregroundStyle(Color.primary)
+    }
+
+    private func chosenCardSet(_ card: ScryfallClient.CardResult) -> some View {
+        Text(verbatim: "\(card.setName) #\(card.collectorNumber)")
+            .font(.footnote)
+            // Section headers dim the secondary style even more.
+            .foregroundStyle(Color.secondary)
+            .padding(.horizontal, 16)
+    }
+
+    /// The card and its value, next to the options for its printing.
+    private func chosenCard(_ card: ScryfallClient.CardResult) -> some View {
+        Grid(horizontalSpacing: CardGrid.spacing, verticalSpacing: 0) {
+            GridRow(alignment: .top) {
+                VStack(spacing: 8) {
+                    chosenCardImage(card)
+                    CardValueLabel(price: card.prices[draft.finish])
                 }
-            } onMove: { frame in
-                enlargedCard?.frame = frame
-                formCard = TappedCard(
-                    card: card,
-                    frame: frame,
-                    image: card.id == formCard?.id ? formCard?.image : nil
-                )
-                slideCard(to: frame, in: .form)
-            } onLoad: { image in
-                if card.id == formCard?.id {
-                    formCard?.image = image
+                CardPrintingOptions(card: card, finish: $draft.finish, language: $draft.language)
+                    .padding(.leading, 8)
+                    .gridCellColumns(CardGrid.columns.count - 1)
+            }
+            // Makes the columns as wide as the ones in a card grid.
+            GridRow {
+                ForEach(CardGrid.columns.indices, id: \.self) { _ in
+                    Color.clear.frame(height: 0)
                 }
             }
-            // Forgets the previous card's image.
-            .id(card.id)
-            .opacity(isChosenCardHidden || destination != nil ? 0 : 1)
+            .accessibilityHidden(true)
         }
+    }
+
+    /// The card at the size it has in a grid. Tapping it shows it large.
+    private func chosenCardImage(_ card: ScryfallClient.CardResult) -> some View {
+        CardGridItem(
+            card: card,
+            placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil
+        ) { frame, image in
+            withTransaction(\.disablesAnimations, true) {
+                enlargedCard = TappedCard(card: card, frame: frame, image: image)
+            }
+        } onMove: { frame in
+            enlargedCard?.frame = frame
+            formCard = TappedCard(
+                card: card,
+                frame: frame,
+                image: card.id == formCard?.id ? formCard?.image : nil
+            )
+            slideCard(to: frame, in: .form)
+        } onLoad: { image in
+            if card.id == formCard?.id {
+                formCard?.image = image
+            }
+        }
+        // Forgets the previous card's image.
+        .id(card.id)
+        .opacity(isChosenCardHidden || destination != nil ? 0 : 1)
     }
 
     /// A link to a page that hasn't been built yet.

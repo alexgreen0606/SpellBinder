@@ -41,6 +41,7 @@ struct CardSearchResults: View {
         case .loaded(let results):
             CardGrid(
                 firstPage: results.firstPage,
+                variants: search.variants,
                 hiddenCardID: hiddenCardID,
                 onSelect: onSelect,
                 onMove: onMove

@@ -16,11 +16,6 @@ struct CardSearchField: View {
             field
             cancelButton
         }
-        #if os(macOS)
-        .onAppear {
-            isFocused = true
-        }
-        #endif
         .onChange(of: isFocused) {
             guard isFocused, !hasBeenFocused else { return }
             hasBeenFocused = true
@@ -39,15 +34,13 @@ struct CardSearchField: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($isFocused)
-                #if !os(macOS)
                 // Focusing the text field directly works even while its sheet is still opening.
-                .introspect(.textField, on: .iOS(.v27), .visionOS(.v27)) { textField in
+                .introspect(.textField, on: .iOS(.v27)) { textField in
                     guard !hasBeenFocused else { return }
                     DispatchQueue.main.async {
                         textField.becomeFirstResponder()
                     }
                 }
-                #endif
             if !text.isEmpty {
                 clearButton
             }
@@ -84,12 +77,8 @@ struct CardSearchField: View {
 }
 
 extension View {
-    /// Puts interactive glass behind the view, or the closest thing to it on visionOS.
-    func glassBackground(in shape: some Shape) -> some View {
-        #if os(visionOS)
-        background(.regularMaterial, in: shape)
-        #else
-        glassEffect(.regular.interactive(), in: shape)
-        #endif
+    /// Puts glass behind the view. Interactive glass reacts to touches.
+    func glassBackground(in shape: some Shape, isInteractive: Bool = true) -> some View {
+        glassEffect(.regular.interactive(isInteractive), in: shape)
     }
 }

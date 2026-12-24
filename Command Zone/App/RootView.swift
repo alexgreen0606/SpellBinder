@@ -32,10 +32,8 @@ struct RootView: View {
                     .accessibilityLabel("Search")
             }
         }
-        #if !os(visionOS)
         // Selecting the search tab turns the tab bar into a search field and opens the keyboard.
         .tabViewSearchActivation(.searchTabSelection)
-        #endif
     }
 }
 
