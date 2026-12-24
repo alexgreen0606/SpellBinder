@@ -3,7 +3,7 @@ import SwiftUI
 /// A card on screen and what it looks like, so an animation can pick up from there.
 struct TappedCard: Identifiable {
     let card: ScryfallClient.CardResult
-    /// Where the card is, in global coordinates.
+    /// Where the `GradedCard` with the card is, in global coordinates.
     var frame: CGRect
     /// The card's image, if it has loaded.
     var image: Image?
@@ -14,8 +14,8 @@ struct TappedCard: Identifiable {
 extension View {
     /// Shows a large version of a card over the whole screen while `tappedCard` isn't `nil`.
     ///
-    /// The large card animates itself, so set `tappedCard` with animations disabled. Hide the original
-    /// while `isSourceHidden` is `true`, so it looks like the same card moved.
+    /// The large card animates itself, so set `tappedCard` with animations disabled. Hide the original,
+    /// but not its case, while `isSourceHidden` is `true`, so it looks like the same card moved.
     ///
     /// Swiping to another printing calls `onCardChange`, if there is one. It has to replace the original
     /// card with that printing, which the large card then returns to.
@@ -55,7 +55,7 @@ private struct CardDetailPresentation: ViewModifier {
         CardDetailView(
             card: tappedCard.card,
             variants: variants,
-            sourceFrame: tappedCard.frame,
+            sourceFrame: GradedCardMetrics.cardFrame(in: tappedCard.frame),
             image: tappedCard.image,
             isSourceHidden: $isSourceHidden,
             onCardChange: onCardChange,

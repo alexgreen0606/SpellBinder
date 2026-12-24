@@ -1,27 +1,45 @@
+import SwiftData
 import SwiftUI
 
 struct CollectionView: View {
-    @State private var isAdding = false
-    @Namespace private var namespace
+    private struct RefreshID: Equatable {
+        let cardCount: Int
+        let isActive: Bool
+    }
+
+    @Environment(CardPrices.self) private var prices
+    @Environment(\.scenePhase) private var scenePhase
+    @Query private var cards: [CollectionCard]
+    @State private var navigator = CollectionNavigator()
 
     var body: some View {
-        NavigationStack {
-            ContentUnavailableView("No Cards Yet", systemImage: "books.vertical")
+        NavigationStack(path: $navigator.path) {
+            CollectionNodeList(parent: nil)
                 .navigationTitle("Collection")
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Add to Collection", systemImage: "plus") {
-                            isAdding = true
-                        }
-                    }
+                .navigationDestination(for: CollectionNode.self) { node in
+                    CollectionNodeList(parent: node)
+                        .navigationTitle(node.name)
                 }
         }
-        .sheet(isPresented: $isAdding) {
-            AddToCollectionView()
+        // Not in the lists, because adding a card can replace the list that it was added from.
+        .sheet(item: $navigator.sheet) { sheet in
+            switch sheet {
+            case .card(let destination): AddCardView(destination: destination)
+            case .node(let kind, let parent): NodeFormView(adding: kind, to: parent)
+            case .edit(let node): NodeFormView(editing: node)
+            }
+        }
+        .environment(navigator)
+        // Loads the price of every card, because each node shows the value of everything inside it.
+        .task(id: RefreshID(cardCount: cards.count, isActive: scenePhase == .active)) {
+            guard scenePhase == .active else { return }
+            await prices.refresh(for: cards)
         }
     }
 }
 
 #Preview {
     CollectionView()
+        .modelContainer(for: CollectionNode.self, inMemory: true)
+        .environment(CardPrices())
 }

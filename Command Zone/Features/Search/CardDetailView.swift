@@ -8,11 +8,9 @@ enum CardDetailVariants {
     case printings
 }
 
-/// A large card hovering over the dimmed screen, in a horizontal scroll with its variants. Tapping
-/// anywhere closes it.
+/// A large card over the dimmed screen that can be swiped to its variants, which load once it appears.
 ///
-/// The card zooms out of `sourceFrame` when the view appears and back into it on close, so present
-/// this view without an animation and over a clear background.
+/// Has to be presented like `CardCarousel`.
 struct CardDetailView: View {
     private enum VariantState {
         case loading
@@ -33,7 +31,6 @@ struct CardDetailView: View {
     let onCardChange: ((ScryfallClient.CardResult) -> Void)?
     let onClose: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var faces: [ScryfallClient.CardFace]
     @State private var currentFaceID: String?
     /// The printing each face belongs to.
@@ -41,10 +38,6 @@ struct CardDetailView: View {
     /// The printing that the presenting screen shows.
     @State private var sourceCard: ScryfallClient.CardResult
     @State private var variantState = VariantState.loading
-    @State private var isZoomed = false
-    /// The other cards stay hidden while the current one zooms.
-    @State private var showsNeighbors = false
-    @State private var isClosing = false
 
     init(
         card: ScryfallClient.CardResult,
@@ -71,44 +64,31 @@ struct CardDetailView: View {
         _sourceCard = State(initialValue: card)
     }
 
-    /// The frame to zoom from and to, unless the view should fade instead.
-    private var zoomFrame: CGRect? {
-        reduceMotion ? nil : sourceFrame
-    }
-
-    /// Whether the current face is the one that the presenting screen shows.
-    private var isShowingSourceFace: Bool {
-        currentFaceID == sourceCard.faces.first?.id
-    }
-
     var body: some View {
-        GeometryReader { geometry in
-            let frame = geometry.frame(in: .global)
-            // Leaves a sliver of the neighboring cards visible on each side.
-            let cardWidth = max(1, min(frame.width - 48, frame.height * CardShape.aspectRatio))
-
-            carousel(cardWidth: cardWidth, size: frame.size)
-                .scaleEffect(isZoomed ? 1 : (zoomFrame?.width ?? cardWidth) / cardWidth)
-                .offset(isZoomed ? .zero : offset(from: frame))
-                .opacity(carouselOpacity)
-        }
-        .background {
-            Color.black
-                .opacity(isZoomed ? 0.6 : 0)
-                .ignoresSafeArea()
-                .onTapGesture(perform: close)
-        }
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape, close)
-        .onAppear {
-            isSourceHidden = zoomFrame != nil
-            withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
-                isZoomed = true
-            } completion: {
-                guard !isClosing else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    showsNeighbors = true
+        CardCarousel(
+            items: faces.map { face in
+                CardCarouselItem(
+                    id: face.id,
+                    name: face.name,
+                    url: face.images.normal,
+                    largeURL: face.images.large
+                )
+            },
+            currentID: $currentFaceID,
+            image: image,
+            source: { faceID in
+                sourceFrame.map { frame in
+                    CardCarouselSource(
+                        frame: frame,
+                        isSameCard: faceID == sourceCard.faces.first?.id
+                    )
                 }
+            },
+            onHideSource: { isSourceHidden = $0 != nil },
+            onClose: onClose
+        ) {
+            if variantState != .loaded {
+                variantStatus
             }
         }
         .onChange(of: currentFaceID) {
@@ -120,69 +100,6 @@ struct CardDetailView: View {
         }
         .task {
             await loadVariants()
-        }
-    }
-
-    private func carousel(cardWidth: CGFloat, size: CGSize) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 12) {
-                ForEach(faces) { face in
-                    CardImageView(
-                        name: face.name,
-                        url: face.images.normal,
-                        largeURL: face.images.large,
-                        // The original face reuses the image that's already on screen.
-                        placeholder: face.id == card.faces.first?.id ? image : nil
-                    )
-                    .frame(width: cardWidth)
-                    .opacity(showsNeighbors || face.id == currentFaceID ? 1 : 0)
-                }
-                if variantState != .loaded {
-                    variantStatus
-                        // The stack assumes that everything in it is as wide as what it has shown so far.
-                        // Anything else moves the current card when others are added before it.
-                        .frame(width: cardWidth, alignment: .leading)
-                        .opacity(showsNeighbors ? 1 : 0)
-                }
-            }
-            .scrollTargetLayout()
-            .frame(height: size.height)
-        }
-        .contentMargins(.horizontal, (size.width - cardWidth) / 2, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: $currentFaceID, anchor: .center)
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
-        .contentShape(.rect)
-        .onTapGesture(perform: close)
-    }
-
-    /// Stays opaque while zooming, unless there's no frame to zoom to or a different artwork
-    /// has to give way to the presenting screen's one as it lands.
-    private var carouselOpacity: Double {
-        if isZoomed { return 1 }
-        return zoomFrame == nil || (isClosing && !isShowingSourceFace) ? 0 : 1
-    }
-
-    private func offset(from frame: CGRect) -> CGSize {
-        guard let zoomFrame else { return .zero }
-        return CGSize(width: zoomFrame.midX - frame.midX, height: zoomFrame.midY - frame.midY)
-    }
-
-    private func close() {
-        guard !isClosing else { return }
-        isClosing = true
-        if !isShowingSourceFace {
-            isSourceHidden = false
-        }
-        withAnimation(.easeOut(duration: 0.1)) {
-            showsNeighbors = false
-        }
-        withAnimation(.smooth(duration: 0.35)) {
-            isZoomed = false
-        } completion: {
-            isSourceHidden = false
-            onClose()
         }
     }
 

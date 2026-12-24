@@ -7,18 +7,18 @@ struct CardDraft {
         didSet {
             guard let card, card.id != oldValue?.id else { return }
             language = card.language
-            // Regular, unless it doesn't come in that.
-            finish = card.finishes.first ?? .regular
+            finish = card.defaultFinish
         }
     }
     var finish = CardFinish.regular
     var language = CardLanguage.english
     var quantity = 1
+    /// Where to add it, or `nil` for the top level of the collection.
+    var destination: CollectionNode?
 }
 
 /// A form for adding a card. Choosing the card replaces the form with a search, which shows a grid of
-/// matching cards, then the tapped card's printings if several share its name. Starts with the search
-/// if there's no card yet.
+/// matching cards, then the tapped card's printings if several share its name.
 struct AddCardForm: View {
     /// Where a card is sliding to.
     private enum Destination {
@@ -30,10 +30,11 @@ struct AddCardForm: View {
     private static let fade = Animation.easeInOut(duration: 0.3)
 
     @Binding var draft: CardDraft
+    /// Has to start as `true` if there's no card yet.
+    @Binding var isSearching: Bool
 
     @State private var search = CardSearch()
     @State private var searchText = ""
-    @State private var isSearching: Bool
     /// The search result whose printings are being shown, and where it was tapped.
     @State private var searchedCard: TappedCard?
     /// The chosen card, while it's shown large.
@@ -48,11 +49,6 @@ struct AddCardForm: View {
     @State private var destination: Destination?
     @FocusState private var isSearchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(draft: Binding<CardDraft>) {
-        _draft = draft
-        _isSearching = State(initialValue: draft.wrappedValue.card == nil)
-    }
 
     var body: some View {
         ZStack {
@@ -129,10 +125,11 @@ struct AddCardForm: View {
     private func copy(of tappedCard: TappedCard) -> some View {
         GeometryReader { geometry in
             let origin = geometry.frame(in: .global).origin
-            CardImageView(
-                name: tappedCard.card.printedName,
-                url: tappedCard.card.faces.first?.images.normal,
-                placeholder: tappedCard.image
+            CardGridItem(
+                card: tappedCard.card,
+                placeholder: tappedCard.image,
+                onSelect: { _, _ in },
+                onMove: { _ in }
             )
             .frame(width: tappedCard.frame.width, height: tappedCard.frame.height)
             // Without this, an image that loads on the way jumps to where the card is going.
@@ -248,7 +245,7 @@ struct AddCardForm: View {
     private var fields: some View {
         Form {
             Section {
-                placeholderLink("Destination")
+                destinationLink
             } header: {
                 // Rows would clip the card and the glass buttons to the section's rounded corners.
                 VStack(spacing: 20) {
@@ -289,21 +286,18 @@ struct AddCardForm: View {
     }
 
     private func chosenCardSet(_ card: ScryfallClient.CardResult) -> some View {
-        Text(verbatim: "\(card.setName) #\(card.collectorNumber)")
+        Text(card.setName)
             .font(.footnote)
             // Section headers dim the secondary style even more.
             .foregroundStyle(Color.secondary)
             .padding(.horizontal, 16)
     }
 
-    /// The card and its value, next to the options for its printing.
+    /// The card next to the options for its printing.
     private func chosenCard(_ card: ScryfallClient.CardResult) -> some View {
         Grid(horizontalSpacing: CardGrid.spacing, verticalSpacing: 0) {
             GridRow(alignment: .top) {
-                VStack(spacing: 8) {
-                    chosenCardImage(card)
-                    CardValueLabel(price: card.prices[draft.finish])
-                }
+                chosenCardItem(card)
                 CardPrintingOptions(card: card, finish: $draft.finish, language: $draft.language)
                     .padding(.leading, 8)
                     .gridCellColumns(CardGrid.columns.count - 1)
@@ -319,9 +313,12 @@ struct AddCardForm: View {
     }
 
     /// The card at the size it has in a grid. Tapping it shows it large.
-    private func chosenCardImage(_ card: ScryfallClient.CardResult) -> some View {
+    private func chosenCardItem(_ card: ScryfallClient.CardResult) -> some View {
         CardGridItem(
             card: card,
+            finish: draft.finish,
+            quantity: draft.quantity,
+            isEnlarged: isChosenCardHidden,
             placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil
         ) { frame, image in
             withTransaction(\.disablesAnimations, true) {
@@ -342,15 +339,14 @@ struct AddCardForm: View {
         }
         // Forgets the previous card's image.
         .id(card.id)
-        .opacity(isChosenCardHidden || destination != nil ? 0 : 1)
+        .opacity(destination == nil ? 1 : 0)
     }
 
-    /// A link to a page that hasn't been built yet.
-    private func placeholderLink(_ title: LocalizedStringKey) -> some View {
-        NavigationLink(title) {
-            ContentUnavailableView("Coming Soon", systemImage: "hammer")
-                .navigationTitle(title)
-                .toolbarTitleDisplayMode(.inline)
+    private var destinationLink: some View {
+        NavigationLink(value: DestinationPage(node: nil)) {
+            DestinationLabel(node: draft.destination)
+                .accessibilityLabel("Destination")
+                .accessibilityValue(DestinationLabel.name(of: draft.destination))
         }
     }
 }

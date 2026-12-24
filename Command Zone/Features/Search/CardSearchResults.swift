@@ -6,6 +6,8 @@ struct CardSearchResults: View {
     let query: CardSearch.Query
     /// The card to leave a gap for while it's shown elsewhere.
     var hiddenCardID: UUID?
+    /// The card that's shown large elsewhere, which leaves its case empty.
+    var enlargedCardID: UUID?
     /// Called with a card, its frame in global coordinates, and its image if that has loaded.
     let onSelect: (ScryfallClient.CardResult, CGRect, Image?) -> Void
     /// Called with a card and its new frame in global coordinates whenever it moves.
@@ -43,6 +45,7 @@ struct CardSearchResults: View {
                 firstPage: results.firstPage,
                 variants: search.variants,
                 hiddenCardID: hiddenCardID,
+                enlargedCardID: enlargedCardID,
                 onSelect: onSelect,
                 onMove: onMove
             )

@@ -12,6 +12,8 @@ struct CardGrid: View {
     let variants: [UUID: ScryfallClient.CardResult]
     /// The card to leave a gap for while it's shown elsewhere.
     let hiddenCardID: UUID?
+    /// The card that's shown large elsewhere, which leaves its case empty.
+    let enlargedCardID: UUID?
     /// The card that goes on top of the others when they're stacked. The grid starts scrolled to it.
     let stack: TappedCard?
     /// Whether every card is behind the one in `stack`. Animate this to slide them into the grid.
@@ -30,6 +32,7 @@ struct CardGrid: View {
         firstPage: ScryfallClient.CardPage,
         variants: [UUID: ScryfallClient.CardResult] = [:],
         hiddenCardID: UUID? = nil,
+        enlargedCardID: UUID? = nil,
         stack: TappedCard? = nil,
         isStacked: Bool = false,
         onSelect: @escaping (ScryfallClient.CardResult, CGRect, Image?) -> Void,
@@ -38,6 +41,7 @@ struct CardGrid: View {
         self.firstPage = firstPage
         self.variants = variants
         self.hiddenCardID = hiddenCardID
+        self.enlargedCardID = enlargedCardID
         self.stack = stack
         self.isStacked = isStacked
         self.onSelect = onSelect
@@ -65,6 +69,7 @@ struct CardGrid: View {
                         let card = result.oracleID.flatMap { variants[$0] } ?? result
                         CardGridItem(
                             card: card,
+                            isEnlarged: card.id == enlargedCardID,
                             placeholder: card.id == stack?.card.id ? stack?.image : nil
                         ) { frame, image in
                             onSelect(card, frame, image)
@@ -73,7 +78,7 @@ struct CardGrid: View {
                         }
                         // Forgets the previous card's image.
                         .id(card.id)
-                        .opacity(card.id == hiddenCardID ? 0 : 1)
+                        .opacity(isHidden(card) ? 0 : 1)
                         .visualEffect { [stackFrame = isStacked ? stack?.frame : nil] content, proxy in
                             content.offset(Self.offset(from: proxy.frame(in: .global), to: stackFrame))
                         }
@@ -94,6 +99,11 @@ struct CardGrid: View {
                 nextPage = firstPage.nextPage
             }
         }
+    }
+
+    private func isHidden(_ card: ScryfallClient.CardResult) -> Bool {
+        // Stacked cards would show through the glass of the one on top.
+        card.id == hiddenCardID || (isStacked && card.id != stack?.card.id)
     }
 
     nonisolated private static func offset(from frame: CGRect, to stackFrame: CGRect?) -> CGSize {

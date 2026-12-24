@@ -21,6 +21,8 @@ nonisolated enum ScryfallClient {
         let language: CardLanguage
         /// The finishes this printing comes in, in the order of `CardFinish.allCases`.
         let finishes: [CardFinish]
+        /// Regular, unless the printing doesn't come in that.
+        var defaultFinish: CardFinish { finishes.first ?? .regular }
         /// The market price in US dollars of each finish that has one.
         let prices: [CardFinish: Decimal]
 
@@ -118,6 +120,8 @@ nonisolated enum ScryfallClient {
     struct ImageURIs: Decodable, Sendable {
         let normal: URL
         let large: URL
+        /// Just the artwork.
+        let artCrop: URL
     }
 
     struct CardPage: Decodable, Sendable {
@@ -188,6 +192,21 @@ nonisolated enum ScryfallClient {
         }
     }
 
+    /// The most printings that `cards(ids:)` can load at once.
+    static let maxIDCount = 75
+
+    /// The printings with these IDs, in any order. Leaves out any that don't exist.
+    @concurrent
+    static func cards(ids: some Collection<UUID> & Sendable) async throws -> [CardResult] {
+        var request = URLRequest(url: URL(string: "https://api.scryfall.com/cards/collection")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            ["identifiers": ids.map { ["id": $0.uuidString.lowercased()] }]
+        )
+        return try await page(for: request).data
+    }
+
     private static func printings(oracleID: UUID, unique: String) async throws -> CardPage {
         let query = "oracleid:\(oracleID.uuidString.lowercased())"
         return try await page(at: searchURL(query: query, order: "released", unique: unique))
@@ -195,7 +214,12 @@ nonisolated enum ScryfallClient {
 
     @concurrent
     static func page(at url: URL) async throws -> CardPage {
-        var request = URLRequest(url: url)
+        try await page(for: URLRequest(url: url))
+    }
+
+    @concurrent
+    private static func page(for request: URLRequest) async throws -> CardPage {
+        var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let (data, response) = try await URLSession.shared.data(for: request)

@@ -23,8 +23,6 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             content
-                // Avoids a hard-edged band behind the glass toolbar, but keeps the status bar readable.
-                .scrollEdgeEffectStyle(.soft, for: .top)
                 .searchable(text: $searchText, prompt: category.searchPrompt)
                 .searchFocused($isSearchFocused)
                 // Keeps the toolbar visible while searching.
@@ -73,7 +71,7 @@ struct SearchView: View {
             CardSearchResults(
                 search: search,
                 query: query,
-                hiddenCardID: isTappedCardHidden ? tappedCardID : nil
+                enlargedCardID: isTappedCardHidden ? tappedCardID : nil
             ) { card, frame, image in
                 isSearchFocused = false
                 withTransaction(\.disablesAnimations, true) {

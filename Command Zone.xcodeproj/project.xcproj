@@ -20,6 +20,7 @@
     },
   ],
   "files": [
+    { "path": "Info.plist" },
     { "kind": "folder", "path": "Command Zone", "target-membership": [ "Command Zone" ] },
     {
       "kind": "group",
@@ -53,6 +54,7 @@
         "DEVELOPMENT_TEAM": "JKV87QKZDQ",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "Info.plist",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]": "YES",
