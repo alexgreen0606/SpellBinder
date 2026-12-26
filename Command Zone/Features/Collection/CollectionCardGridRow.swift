@@ -65,7 +65,7 @@ struct CollectionCardGridItem: View {
     private var isSelected: Bool { (selectedQuantity?.wrappedValue ?? 0) > 0 }
 
     private var deleteTitle: String {
-        quantity > 1 ? String(localized: "Delete \(quantity) Copies") : String(localized: "Delete")
+        quantity > 1 ? String(localized: "Delete \(quantity) Copies") : String(localized: "Delete Card")
     }
 
     var body: some View {

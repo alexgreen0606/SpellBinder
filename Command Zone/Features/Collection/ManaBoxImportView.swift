@@ -5,12 +5,24 @@ import UniformTypeIdentifiers
 /// A sheet for adding every card in a ManaBox export to the collection. Shows what it found before adding
 /// anything.
 struct ManaBoxImportView: View {
+    /// An app that the file can be from.
+    private enum Source: CaseIterable {
+        case manaBox
+
+        var name: LocalizedStringKey {
+            switch self {
+            case .manaBox: "ManaBox"
+            }
+        }
+    }
+
     /// Where to put the binders, or `nil` for the top level of the collection.
     let destination: CollectionNode?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(CardPrices.self) private var prices
+    @State private var source = Source.manaBox
     @State private var importer = ManaBoxImporter()
     @State private var isChoosingFile = false
     @State private var fileURL: URL?
@@ -30,7 +42,10 @@ struct ManaBoxImportView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Import from ManaBox")
+                .safeAreaBar(edge: .top) {
+                    sourcePicker
+                }
+                .navigationTitle("Import")
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -58,6 +73,18 @@ struct ManaBoxImportView: View {
                 self.fileURL = nil
             }
         }
+    }
+
+    private var sourcePicker: some View {
+        Picker("Import from", selection: $source) {
+            ForEach(Source.allCases, id: \.self) { source in
+                Text(source.name)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder

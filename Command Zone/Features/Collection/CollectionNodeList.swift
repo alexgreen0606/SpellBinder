@@ -59,7 +59,7 @@ struct CollectionNodeList: View {
             List(selection: isSelecting ? $selection.nodeIDs : nil) {
                 if parent == nil {
                     // Its cards can be from anywhere in the collection, so they can't be selected here.
-                    TreasuresSection()
+                    CrownJewelsSection()
                         .selectionDisabled()
                         .disabled(isSelecting)
                 }
@@ -301,7 +301,7 @@ struct CollectionNodeList: View {
                 }
             }
             Divider()
-            Button("Import from ManaBox", systemImage: "square.and.arrow.down") {
+            Button("Import", systemImage: "square.and.arrow.down") {
                 navigator.sheet = .manaBoxImport(destination: parent)
             }
         }

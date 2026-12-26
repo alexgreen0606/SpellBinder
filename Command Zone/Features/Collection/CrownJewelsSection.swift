@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The most valuable cards in the whole collection, no matter where they are, in a row that scrolls
 /// sideways. Tapping one shows it large. Takes up no space if no card has a price.
-struct TreasuresSection: View {
+struct CrownJewelsSection: View {
     private static let maxCount = 5
 
     @Environment(CardPrices.self) private var prices
@@ -12,7 +12,7 @@ struct TreasuresSection: View {
     @State private var cardPresenter = CollectionCardPresenter()
 
     /// By what one copy is worth, highest first. Copies that are kept in different places count as one.
-    private var treasures: [CollectionCardStack] {
+    private var crownJewels: [CollectionCardStack] {
         let pricedCards = cards.compactMap { card in
             prices.price(of: card).map { (card: card, price: $0) }
         }
@@ -24,28 +24,28 @@ struct TreasuresSection: View {
             return first.card.uuid.uuidString < second.card.uuid.uuidString
         }
 
-        var treasures: [CollectionCardStack] = []
+        var crownJewels: [CollectionCardStack] = []
         for (card, _) in sortedCards {
-            let index = treasures.firstIndex {
+            let index = crownJewels.firstIndex {
                 $0.card.printingID == card.printingID && $0.card.finishName == card.finishName
             }
             if let index {
-                treasures[index].copies.append(card)
-            } else if treasures.count < Self.maxCount {
-                treasures.append(CollectionCardStack(card))
+                crownJewels[index].copies.append(card)
+            } else if crownJewels.count < Self.maxCount {
+                crownJewels.append(CollectionCardStack(card))
             }
         }
-        return treasures
+        return crownJewels
     }
 
     var body: some View {
-        let treasures = treasures
-        if !treasures.isEmpty {
+        let crownJewels = crownJewels
+        if !crownJewels.isEmpty {
             Section {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: CardGrid.spacing) {
-                        ForEach(treasures) { treasure in
-                            CollectionCardGridItem(stack: treasure)
+                        ForEach(crownJewels) { crownJewel in
+                            CollectionCardGridItem(stack: crownJewel)
                                 // Cuts off the last visible card, to show that there are more.
                                 .containerRelativeFrame(.horizontal) { width, _ in
                                     width / 2.4
@@ -57,12 +57,12 @@ struct TreasuresSection: View {
                 .scrollIndicators(.hidden)
                 // Otherwise it would cut off the shadows and badges.
                 .scrollClipDisabled()
-                .collectionCardDetail(cardPresenter, stacks: treasures)
+                .collectionCardDetail(cardPresenter, stacks: crownJewels)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } header: {
-                Text("Treasures")
+                Text("Crown Jewels")
                     .padding(.leading, CollectionNodeList.headerInset)
             }
             // The cards scroll all the way to the edges of the screen.
