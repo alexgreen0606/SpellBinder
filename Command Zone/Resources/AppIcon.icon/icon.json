@@ -202,147 +202,6 @@
       }
     },
     {
-      "name": "Sleeves",
-      "layers": [
-        {
-          "name": "Sleeve 1-1",
-          "image-name": "Pocket 1-1.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.05000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.02000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:1.00000,0.02000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              -143.5,
-              -258.0
-            ]
-          }
-        },
-        {
-          "name": "Sleeve 1-2",
-          "image-name": "Pocket 1-2.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.05000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.02000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:1.00000,0.02000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              295.5,
-              -258.0
-            ]
-          }
-        },
-        {
-          "name": "Sleeve 2-1",
-          "image-name": "Pocket 2-1.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.05000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.02000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:1.00000,0.02000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              -143.5,
-              258.0
-            ]
-          }
-        },
-        {
-          "name": "Sleeve 2-2",
-          "image-name": "Pocket 2-2.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.05000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,0.02000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:1.00000,0.02000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              295.5,
-              258.0
-            ]
-          }
-        }
-      ],
-      "blend-mode": "normal",
-      "blur-material": null,
-      "lighting": "individual",
-      "specular": true,
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.1
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.5
-      }
-    },
-    {
       "name": "Cards",
       "layers": [
         {
@@ -352,13 +211,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.26667,0.55686,0.85882,1.00000"
+                "solid": "srgb:0.05490,0.40784,0.67059,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.26667,0.55686,0.85882,1.00000"
+                "solid": "srgb:0.05490,0.40784,0.67059,1.00000"
               }
             },
             {
@@ -379,23 +238,54 @@
         {
           "name": "Blue Text",
           "image-name": "Text.svg",
-          "glass": false,
+          "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.67059,0.80000,0.93333,1.00000"
+                "solid": "srgb:0.70196,0.80784,0.91765,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.67059,0.80000,0.93333,1.00000"
+                "solid": "srgb:0.70196,0.80784,0.91765,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.75000,1.00000"
+                "solid": "extended-gray:0.70000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              -143.5,
+              -256.0
+            ]
+          }
+        },
+        {
+          "name": "Blue Art",
+          "image-name": "Art.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.92941,0.92941,0.94118,0.90000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.92941,0.93333,0.94510,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.80000,1.00000"
               }
             }
           ],
@@ -414,19 +304,19 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,0.35000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.95000,1.00000"
+                "solid": "extended-gray:0.90000,1.00000"
               }
             }
           ],
@@ -445,13 +335,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.87843,0.35686,0.28627,1.00000"
+                "solid": "srgb:0.82745,0.12549,0.16471,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.87843,0.35686,0.28627,1.00000"
+                "solid": "srgb:0.82745,0.12549,0.16471,1.00000"
               }
             },
             {
@@ -472,23 +362,54 @@
         {
           "name": "Red Text",
           "image-name": "Text.svg",
-          "glass": false,
+          "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.94510,0.70980,0.67843,1.00000"
+                "solid": "srgb:0.92157,0.62353,0.50980,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.94510,0.70980,0.67843,1.00000"
+                "solid": "srgb:0.92157,0.62353,0.50980,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.75000,1.00000"
+                "solid": "extended-gray:0.70000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              293.5,
+              -256.0
+            ]
+          }
+        },
+        {
+          "name": "Red Art",
+          "image-name": "Art.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.92941,0.92941,0.94118,0.90000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.92941,0.93333,0.94510,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.80000,1.00000"
               }
             }
           ],
@@ -507,19 +428,19 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,0.35000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.95000,1.00000"
+                "solid": "extended-gray:0.90000,1.00000"
               }
             }
           ],
@@ -538,13 +459,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.35686,0.65882,0.35686,1.00000"
+                "solid": "srgb:0.00000,0.45098,0.24314,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.35686,0.65882,0.35686,1.00000"
+                "solid": "srgb:0.00000,0.45098,0.24314,1.00000"
               }
             },
             {
@@ -565,23 +486,54 @@
         {
           "name": "Green Text",
           "image-name": "Text.svg",
-          "glass": false,
+          "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.70980,0.84314,0.70980,1.00000"
+                "solid": "srgb:0.76863,0.82745,0.79216,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.70980,0.84314,0.70980,1.00000"
+                "solid": "srgb:0.76863,0.82745,0.79216,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.75000,1.00000"
+                "solid": "extended-gray:0.70000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              -143.5,
+              256.0
+            ]
+          }
+        },
+        {
+          "name": "Green Art",
+          "image-name": "Art.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.92941,0.92941,0.94118,0.90000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.92941,0.93333,0.94510,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.80000,1.00000"
               }
             }
           ],
@@ -600,19 +552,19 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,0.35000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.97647,0.97647,0.96863,1.00000"
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.95000,1.00000"
+                "solid": "extended-gray:0.90000,1.00000"
               }
             }
           ],
@@ -630,8 +582,8 @@
       "lighting": "individual",
       "specular": true,
       "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
+        "kind": "layer-color",
+        "opacity": 0.5
       },
       "translucency": {
         "enabled": false,
@@ -639,132 +591,8 @@
       }
     },
     {
-      "name": "Page",
+      "name": "Binding",
       "layers": [
-        {
-          "name": "Pocket 1-1",
-          "image-name": "Pocket 1-1.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.08000,1.00000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              -143.5,
-              -258.0
-            ]
-          }
-        },
-        {
-          "name": "Pocket 1-2",
-          "image-name": "Pocket 1-2.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.08000,1.00000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              295.5,
-              -258.0
-            ]
-          }
-        },
-        {
-          "name": "Pocket 2-1",
-          "image-name": "Pocket 2-1.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.08000,1.00000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              -143.5,
-              258.0
-            ]
-          }
-        },
-        {
-          "name": "Pocket 2-2",
-          "image-name": "Pocket 2-2.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.08000,1.00000"
-              }
-            }
-          ],
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              295.5,
-              258.0
-            ]
-          }
-        },
         {
           "name": "Binding",
           "image-name": "Binding.svg",
@@ -772,19 +600,19 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.80000,0.80000,0.81961,1.00000"
+                "solid": "srgb:0.00000,0.53333,1.00000,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.20000,0.20000,0.21176,1.00000"
+                "solid": "srgb:0.00000,0.56863,1.00000,1.00000"
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.20000,1.00000"
+                "solid": "extended-gray:0.35000,1.00000"
               }
             }
           ],
@@ -896,7 +724,179 @@
       "specular": true,
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.15
+        "opacity": 0.3
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "Page",
+      "layers": [
+        {
+          "name": "Pocket 1-1",
+          "image-name": "Pocket 1-1.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.08000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              -143.5,
+              -258.0
+            ]
+          }
+        },
+        {
+          "name": "Pocket 1-2",
+          "image-name": "Pocket 1-2.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.08000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              295.5,
+              -258.0
+            ]
+          }
+        },
+        {
+          "name": "Pocket 2-1",
+          "image-name": "Pocket 2-1.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.08000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              -143.5,
+              258.0
+            ]
+          }
+        },
+        {
+          "name": "Pocket 2-2",
+          "image-name": "Pocket 2-2.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.08000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              295.5,
+              258.0
+            ]
+          }
+        },
+        {
+          "name": "Grid Lines",
+          "image-name": "Grid Lines.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.86275,0.86275,0.87843,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.16078,0.16078,0.16863,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:0.16000,1.00000"
+              }
+            }
+          ],
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "blend-mode": "normal",
+      "blur-material": null,
+      "lighting": "individual",
+      "specular": false,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
       },
       "translucency": {
         "enabled": false,
