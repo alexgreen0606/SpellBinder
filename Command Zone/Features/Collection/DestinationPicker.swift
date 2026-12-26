@@ -7,7 +7,7 @@ struct DestinationPage: Hashable {
     let node: CollectionNode?
 }
 
-/// Chooses where to add cards. Tapping a node with others inside opens a page for it, which starts with the
+/// Chooses where to put something. Tapping a node with others inside opens a page for it, which starts with the
 /// node itself. Tapping any other node chooses it.
 struct DestinationPicker: View {
     private enum Category: CaseIterable {
@@ -26,6 +26,10 @@ struct DestinationPicker: View {
 
     let page: DestinationPage
     let selection: CollectionNode?
+    /// The title of the first page.
+    var title: LocalizedStringKey = "Destination"
+    /// Nodes that can't be chosen, and neither can anything inside them.
+    var excludedNodes: [CollectionNode] = []
     let onSelect: (CollectionNode?) -> Void
 
     @State private var category = Category.collection
@@ -40,7 +44,7 @@ struct DestinationPicker: View {
                 .safeAreaBar(edge: .top) {
                     categoryPicker
                 }
-                .navigationTitle("Destination")
+                .navigationTitle(title)
                 .toolbarTitleDisplayMode(.inline)
         }
     }
@@ -70,13 +74,19 @@ struct DestinationPicker: View {
     }
 
     private var nodeList: some View {
-        DestinationNodeList(parent: page.node, selection: selection, onSelect: onSelect)
+        DestinationNodeList(
+            parent: page.node,
+            selection: selection,
+            excludedNodes: excludedNodes,
+            onSelect: onSelect
+        )
     }
 }
 
 private struct DestinationNodeList: View {
     let parent: CollectionNode?
     let selection: CollectionNode?
+    let excludedNodes: [CollectionNode]
     let onSelect: (CollectionNode?) -> Void
 
     @Query private var nodes: [CollectionNode]
@@ -84,15 +94,18 @@ private struct DestinationNodeList: View {
     init(
         parent: CollectionNode?,
         selection: CollectionNode?,
+        excludedNodes: [CollectionNode],
         onSelect: @escaping (CollectionNode?) -> Void
     ) {
         self.parent = parent
         self.selection = selection
+        self.excludedNodes = excludedNodes
         self.onSelect = onSelect
         _nodes = Query(filter: CollectionNode.isChild(of: parent))
     }
 
     var body: some View {
+        let nodes = withoutExcluded(nodes)
         List {
             Section {
                 selectionRow(for: parent)
@@ -100,7 +113,7 @@ private struct DestinationNodeList: View {
             if !nodes.isEmpty {
                 Section("Inside \(DestinationLabel.name(of: parent))") {
                     ForEach(nodes.inManualOrder()) { node in
-                        if node.children?.isEmpty ?? true {
+                        if withoutExcluded(node.children ?? []).isEmpty {
                             selectionRow(for: node)
                         } else {
                             NavigationLink(value: DestinationPage(node: node)) {
@@ -111,6 +124,10 @@ private struct DestinationNodeList: View {
                 }
             }
         }
+    }
+
+    private func withoutExcluded(_ nodes: [CollectionNode]) -> [CollectionNode] {
+        nodes.filter { !excludedNodes.contains($0) }
     }
 
     private func selectionRow(for node: CollectionNode?) -> some View {
@@ -135,7 +152,7 @@ private struct DestinationNodeList: View {
     }
 }
 
-/// A place to add cards to: a node, or the top level of the collection if it's `nil`.
+/// A place to put something: a node, or the top level of the collection if it's `nil`.
 struct DestinationLabel: View {
     let node: CollectionNode?
 

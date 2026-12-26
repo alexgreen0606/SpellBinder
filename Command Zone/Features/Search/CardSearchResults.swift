@@ -26,8 +26,7 @@ struct CardSearchResults: View {
         case .idle:
             ContentUnavailableView("Search for Cards", systemImage: "magnifyingglass")
         case .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color.clear
         case .loaded(let results) where results.firstPage.data.isEmpty:
             ContentUnavailableView(
                 "No Results for “\(results.query.name)”",

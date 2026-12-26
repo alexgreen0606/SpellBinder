@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A large card hovering over the dimmed screen, in a horizontal scroll with others. Tapping anywhere
+/// A large card in its case, hovering over the dimmed screen, in a horizontal scroll with others. Tapping anywhere
 /// closes it.
 ///
 /// The card zooms out of its place on the presenting screen when the view appears, and the current one
@@ -60,7 +60,7 @@ struct CardCarousel<Footer: View>: View {
         GeometryReader { geometry in
             let frame = geometry.frame(in: .global)
             // Leaves a sliver of the neighboring cards visible on each side.
-            let cardWidth = max(1, min(frame.width - 48, frame.height * CardShape.aspectRatio))
+            let cardWidth = max(1, min(frame.width - 48, LargeGradedCardMetrics.maxWidth(forHeight: frame.height)))
 
             carousel(cardWidth: cardWidth, size: frame.size)
                 .scaleEffect(isZoomed ? 1 : (zoomSource?.frame.width ?? cardWidth) / cardWidth)
@@ -92,16 +92,22 @@ struct CardCarousel<Footer: View>: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 12) {
                 ForEach(items) { item in
-                    CardImageView(
-                        name: item.name,
-                        url: item.url,
-                        largeURL: item.largeURL,
-                        // The first card reuses the image that's already on screen.
-                        placeholder: item.id == firstID ? image : nil
-                    )
-                    // Hides the presenting screen while the image loads.
-                    .background(.black, in: CardShape())
-                    .frame(width: cardWidth)
+                    LargeGradedCard(
+                        details: item.details,
+                        width: cardWidth,
+                        smallWidth: item.id == currentID ? zoomSource?.frame.width : nil,
+                        isZoomed: isZoomed
+                    ) {
+                        CardImageView(
+                            name: item.name,
+                            url: item.url,
+                            largeURL: item.largeURL,
+                            // The first card reuses the image that's already on screen.
+                            placeholder: item.id == firstID ? image : nil
+                        )
+                    }
+                    // Any larger, and the label wouldn't fit above the card.
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .opacity(showsNeighbors || item.id == currentID ? 1 : 0)
                 }
                 footer
@@ -156,7 +162,7 @@ struct CardCarousel<Footer: View>: View {
 
 /// A card's place on the screen behind a `CardCarousel`.
 struct CardCarouselSource {
-    /// In global coordinates.
+    /// Where the card's case is, in global coordinates.
     let frame: CGRect
     /// Whether the whole card is there. If not, the large card fades as it zooms.
     let isSameCard: Bool
@@ -168,4 +174,5 @@ struct CardCarouselItem: Identifiable {
     let url: URL?
     /// A sharper version of the image at `url`.
     let largeURL: URL?
+    let details: GradedCardDetails
 }

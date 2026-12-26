@@ -14,4 +14,12 @@ nonisolated enum CardFinish: String, CaseIterable, Codable, Sendable {
         case .etched: "Etched Foil"
         }
     }
+
+    /// What this finish is called on a printing with a special kind of foil.
+    func name(with foilTreatment: FoilTreatment?) -> LocalizedStringResource {
+        if self == .foil, let foilTreatment {
+            return foilTreatment.name
+        }
+        return name
+    }
 }

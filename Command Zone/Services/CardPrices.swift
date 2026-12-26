@@ -26,11 +26,6 @@ final class CardPrices {
         entries = data.flatMap { try? JSONDecoder().decode([UUID: Entry].self, from: $0) } ?? [:]
     }
 
-    /// Whether the card's prices have ever loaded.
-    func isKnown(_ card: CollectionCard) -> Bool {
-        card.printingID.flatMap { entries[$0] } != nil
-    }
-
     /// What one copy is worth in US dollars, if anyone knows.
     func price(of card: CollectionCard) -> Decimal? {
         card.printingID.flatMap { entries[$0] }?.prices[card.finish]
@@ -46,12 +41,12 @@ final class CardPrices {
         return values.isEmpty ? nil : values.reduce(0, +)
     }
 
-    /// Loads any prices and images that are missing or outdated, a batch at a time. Keeps the old ones if
+    /// Loads any prices and details that are missing or outdated, a batch at a time. Keeps the old ones if
     /// that fails.
     func refresh(for cards: [CollectionCard]) async {
         let outdatedCards = cards.filter { card in
             guard let id = card.printingID else { return false }
-            return entries[id]?.isOutdated ?? true || card.isMissingImages
+            return entries[id]?.isOutdated ?? true || card.isMissingDetails
         }
         let cardsByID = Dictionary(grouping: outdatedCards, by: \.printingID)
         var ids = cardsByID.keys.compactMap(\.self)[...]
@@ -62,8 +57,10 @@ final class CardPrices {
 
             update(from: results)
             for result in results {
-                for card in cardsByID[result.id] ?? [] where card.isMissingImages && !card.isDeleted {
-                    card.updateImages(from: result)
+                for card in cardsByID[result.id] ?? [] {
+                    // It may have been deleted while this was loading.
+                    guard card.modelContext != nil, card.isMissingDetails else { continue }
+                    card.updateDetails(from: result)
                 }
             }
             if !ids.isEmpty {

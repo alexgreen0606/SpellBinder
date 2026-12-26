@@ -17,6 +17,20 @@ nonisolated struct CardLanguage: Hashable, Sendable {
         }
     }
 
+    /// The code that's printed on the cards themselves, in capital letters. It isn't always the same as `code`.
+    var printedCode: String {
+        switch code {
+        case "es": "SP"
+        case "ja": "JP"
+        case "ko": "KR"
+        case "zhs": "CS"
+        case "zht": "CT"
+        case "grc": "AG"
+        case "tlh": "KL"
+        default: code.uppercased()
+        }
+    }
+
     private var standardCode: String {
         switch code {
         case "zhs": "zh-Hans"

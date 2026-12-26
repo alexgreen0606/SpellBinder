@@ -9,12 +9,15 @@ final class CollectionNavigator {
         /// Adds a node to another one, or `nil` for the top level.
         case node(CollectionKind, parent: CollectionNode?)
         case edit(CollectionNode)
+        /// Imports cards into a node, or into the top level if it's `nil`.
+        case manaBoxImport(destination: CollectionNode?)
 
         var id: String {
             switch self {
             case .card: "card"
             case .node(let kind, _): kind.rawValue
             case .edit: "edit"
+            case .manaBoxImport: "manaBoxImport"
             }
         }
     }

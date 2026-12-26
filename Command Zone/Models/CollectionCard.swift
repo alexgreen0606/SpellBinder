@@ -17,6 +17,8 @@ final class CollectionCard: CardEntry {
     var oracleID: UUID?
     /// The raw value of `finish`.
     var finishName: String = CardFinish.regular.rawValue
+    /// The raw value of `foilTreatment`. Empty if the printing uses the usual foil.
+    var foilTreatmentName: String?
     /// The code of `language`.
     var languageCode: String = CardLanguage.english.code
 
@@ -48,7 +50,25 @@ final class CollectionCard: CardEntry {
         setCode = card.setCode
         setName = card.setName
         collectorNumber = card.collectorNumber
-        updateImages(from: card)
+        updateDetails(from: card)
+    }
+
+    /// More copies of the same card, to keep in another place.
+    private init(copying card: CollectionCard, quantity: Int) {
+        self.quantity = quantity
+        printingID = card.printingID
+        oracleID = card.oracleID
+        finishName = card.finishName
+        foilTreatmentName = card.foilTreatmentName
+        languageCode = card.languageCode
+        name = card.name
+        printedName = card.printedName
+        setCode = card.setCode
+        setName = card.setName
+        collectorNumber = card.collectorNumber
+        imageURL = card.imageURL
+        largeImageURL = card.largeImageURL
+        artURL = card.artURL
     }
 
     /// Matches the cards directly inside `node`, or at the top level if it's `nil`.
@@ -69,33 +89,63 @@ final class CollectionCard: CardEntry {
         to node: CollectionNode?,
         in context: ModelContext
     ) -> CollectionCard {
-        let printingID = card.id
-        let printings = try? context.fetch(
-            FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.printingID == printingID })
-        )
-        let match = printings?.first {
-            $0.container == node && $0.finish == finish && $0.language == language
-        }
-        if let match {
-            match.quantity += quantity
-            return match
-        }
-
         let newCard = CollectionCard(
             card: card,
             finish: finish,
             language: language,
             quantity: quantity
         )
+        if let match = newCard.match(in: node, context: context) {
+            match.quantity += quantity
+            return match
+        }
         context.insert(newCard)
         newCard.container = node
         return newCard
     }
 
-    /// Whether it was saved by an older version of the app that didn't know about every image.
-    var isMissingImages: Bool { largeImageURL == nil || artURL == nil }
+    /// Moves some of the copies to `node`, or to the top level if it's `nil`. Joins them with the same card
+    /// if it's already there.
+    func move(_ movedQuantity: Int, to node: CollectionNode?, in context: ModelContext) {
+        guard container != node else { return }
+        if let match = match(in: node, context: context) {
+            match.quantity += movedQuantity
+        } else if movedQuantity < quantity {
+            let newCard = CollectionCard(copying: self, quantity: movedQuantity)
+            context.insert(newCard)
+            newCard.container = node
+        } else {
+            container = node
+            return
+        }
+        remove(movedQuantity, in: context)
+    }
 
-    func updateImages(from card: ScryfallClient.CardResult) {
+    /// Deletes some of the copies, or the card if there are none left.
+    func remove(_ removedQuantity: Int, in context: ModelContext) {
+        if removedQuantity < quantity {
+            quantity -= removedQuantity
+        } else {
+            context.delete(self)
+        }
+    }
+
+    /// The same card directly inside `node`, or at the top level if it's `nil`.
+    private func match(in node: CollectionNode?, context: ModelContext) -> CollectionCard? {
+        guard let printingID else { return nil }
+        let printings = try? context.fetch(
+            FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.printingID == printingID })
+        )
+        return printings?.first {
+            $0.container == node && $0.finish == finish && $0.language == language
+        }
+    }
+
+    /// Whether it was saved by an older version of the app that didn't know about every image or the foil.
+    var isMissingDetails: Bool { largeImageURL == nil || artURL == nil || foilTreatmentName == nil }
+
+    func updateDetails(from card: ScryfallClient.CardResult) {
+        foilTreatmentName = card.foilTreatment?.rawValue ?? ""
         let images = card.faces.first?.images
         imageURL = images?.normal
         largeImageURL = images?.large
@@ -103,5 +153,7 @@ final class CollectionCard: CardEntry {
     }
 
     var finish: CardFinish { CardFinish(rawValue: finishName) ?? .regular }
+    /// What kind of foil the printing's foil finish is, unless it's the usual one.
+    var foilTreatment: FoilTreatment? { foilTreatmentName.flatMap(FoilTreatment.init(rawValue:)) }
     var language: CardLanguage { CardLanguage(code: languageCode) }
 }

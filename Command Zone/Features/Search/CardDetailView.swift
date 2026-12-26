@@ -12,15 +12,14 @@ enum CardDetailVariants {
 ///
 /// Has to be presented like `CardCarousel`.
 struct CardDetailView: View {
-    private enum VariantState {
-        case loading
-        case loaded
-        case failed
-    }
-
     let card: ScryfallClient.CardResult
     let variants: CardDetailVariants
-    /// Where the card sits on the presenting screen, in global coordinates. Fades instead if `nil`.
+    /// The finish and language that the presenting screen shows, or `nil` for the card's default ones.
+    let finish: CardFinish?
+    let language: CardLanguage?
+    let quantity: Int
+    /// Where the card's case is on the presenting screen, in global coordinates. Fades instead if
+    /// `nil`.
     let sourceFrame: CGRect?
     /// The card's image if it has already loaded, so the zoom never starts from a blank card.
     let image: Image?
@@ -37,11 +36,14 @@ struct CardDetailView: View {
     @State private var cardsByFaceID: [String: ScryfallClient.CardResult]
     /// The printing that the presenting screen shows.
     @State private var sourceCard: ScryfallClient.CardResult
-    @State private var variantState = VariantState.loading
+    @State private var didFailToLoadVariants = false
 
     init(
         card: ScryfallClient.CardResult,
         variants: CardDetailVariants = .artworks,
+        finish: CardFinish? = nil,
+        language: CardLanguage? = nil,
+        quantity: Int = 1,
         sourceFrame: CGRect?,
         image: Image?,
         isSourceHidden: Binding<Bool>,
@@ -50,6 +52,9 @@ struct CardDetailView: View {
     ) {
         self.card = card
         self.variants = variants
+        self.finish = finish
+        self.language = language
+        self.quantity = quantity
         self.sourceFrame = sourceFrame
         self.image = image
         _isSourceHidden = isSourceHidden
@@ -71,7 +76,8 @@ struct CardDetailView: View {
                     id: face.id,
                     name: face.name,
                     url: face.images.normal,
-                    largeURL: face.images.large
+                    largeURL: face.images.large,
+                    details: details(of: face)
                 )
             },
             currentID: $currentFaceID,
@@ -87,8 +93,8 @@ struct CardDetailView: View {
             onHideSource: { isSourceHidden = $0 != nil },
             onClose: onClose
         ) {
-            if variantState != .loaded {
-                variantStatus
+            if didFailToLoadVariants {
+                loadFailedMessage
             }
         }
         .onChange(of: currentFaceID) {
@@ -103,34 +109,32 @@ struct CardDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private var variantStatus: some View {
-        switch variantState {
-        case .loading:
-            ProgressView()
-                .tint(.white)
-                .padding()
-        case .loaded:
-            EmptyView()
-        case .failed:
-            VStack(spacing: 12) {
-                Text("Couldn’t load other versions.")
-                Button("Try Again") {
-                    Task { await loadVariants() }
-                }
+    private func details(of face: ScryfallClient.CardFace) -> GradedCardDetails {
+        let card = cardsByFaceID[face.id] ?? card
+        let isSource = card.id == sourceCard.id
+        return GradedCardDetails(
+            of: card,
+            finish: isSource ? finish : nil,
+            language: isSource ? language : nil,
+            quantity: quantity
+        )
+    }
+
+    private var loadFailedMessage: some View {
+        VStack(spacing: 12) {
+            Text("Couldn’t load other versions.")
+            Button("Try Again") {
+                Task { await loadVariants() }
             }
-            .padding()
-            .foregroundStyle(.white)
         }
+        .padding()
+        .foregroundStyle(.white)
     }
 
     private func loadVariants() async {
-        guard let oracleID = card.oracleID else {
-            variantState = .loaded
-            return
-        }
+        guard let oracleID = card.oracleID else { return }
 
-        variantState = .loading
+        didFailToLoadVariants = false
         do {
             switch variants {
             case .artworks:
@@ -138,10 +142,9 @@ struct CardDetailView: View {
             case .printings:
                 showPrintings(try await ScryfallClient.allPrintings(oracleID: oracleID))
             }
-            variantState = .loaded
         } catch {
             guard !Task.isCancelled else { return }
-            variantState = .failed
+            didFailToLoadVariants = true
         }
     }
 

@@ -2,6 +2,21 @@ import Foundation
 
 /// Talks to the Scryfall API (https://scryfall.com/docs/api).
 nonisolated enum ScryfallClient {
+    /// Loads everything from Scryfall, including images. Keeps it for as long as the responses allow, which
+    /// is 16 hours for searches and a year for images.
+    ///
+    /// The shared session's cache is too small for a page of results, and for more than about a hundred
+    /// images. This one needs its own folder, or the shared one would delete what's in it.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = URLCache(
+            memoryCapacity: 30_000_000,
+            diskCapacity: 300_000_000,
+            directory: .cachesDirectory.appending(path: "Scryfall")
+        )
+        return URLSession(configuration: configuration)
+    }()
+
     /// One printing of a card.
     struct CardResult: Decodable, Identifiable, Sendable {
         let id: UUID
@@ -23,12 +38,14 @@ nonisolated enum ScryfallClient {
         let finishes: [CardFinish]
         /// Regular, unless the printing doesn't come in that.
         var defaultFinish: CardFinish { finishes.first ?? .regular }
+        /// What kind of foil the foil finish is, unless it's the usual one.
+        let foilTreatment: FoilTreatment?
         /// The market price in US dollars of each finish that has one.
         let prices: [CardFinish: Decimal]
 
         private enum CodingKeys: String, CodingKey {
             case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
-            case illustrationId, imageUris, cardFaces
+            case promoTypes, illustrationId, imageUris, cardFaces
         }
 
         init(from decoder: any Decoder) throws {
@@ -49,6 +66,9 @@ nonisolated enum ScryfallClient {
             language = CardLanguage(code: try container.decode(String.self, forKey: .lang))
             let finishNames = try container.decode([String].self, forKey: .finishes)
             finishes = CardFinish.allCases.filter { finishNames.contains($0.rawValue) }
+            foilTreatment = FoilTreatment(
+                promoTypes: try container.decodeIfPresent([String].self, forKey: .promoTypes) ?? []
+            )
             prices = try container.decode(Prices.self, forKey: .prices).byFinish
             // Reversible cards only have an oracle ID on their faces.
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
@@ -77,6 +97,11 @@ nonisolated enum ScryfallClient {
                     }
                 }
             }
+        }
+
+        /// What this printing's version of a finish is called.
+        func name(of finish: CardFinish) -> LocalizedStringResource {
+            finish.name(with: foilTreatment)
         }
 
         /// The sides' names joined like in an official name, or just one if they're all the same.
@@ -192,18 +217,43 @@ nonisolated enum ScryfallClient {
         }
     }
 
-    /// The most printings that `cards(ids:)` can load at once.
+    /// What to look up one printing by.
+    enum CardIdentifier: Hashable, Encodable, Sendable {
+        case id(UUID)
+        case number(String, setCode: String)
+
+        private enum CodingKeys: String, CodingKey {
+            case id, set
+            case collectorNumber = "collector_number"
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .id(let id):
+                try container.encode(id.uuidString.lowercased(), forKey: .id)
+            case .number(let number, let setCode):
+                try container.encode(number, forKey: .collectorNumber)
+                try container.encode(setCode, forKey: .set)
+            }
+        }
+    }
+
+    /// The most printings that `cards(matching:)` and `cards(ids:)` can load at once.
     static let maxIDCount = 75
 
     /// The printings with these IDs, in any order. Leaves out any that don't exist.
-    @concurrent
     static func cards(ids: some Collection<UUID> & Sendable) async throws -> [CardResult] {
+        try await cards(matching: ids.map(CardIdentifier.id))
+    }
+
+    /// The printings with these identifiers, in any order. Leaves out any that don't exist.
+    @concurrent
+    static func cards(matching identifiers: [CardIdentifier]) async throws -> [CardResult] {
         var request = URLRequest(url: URL(string: "https://api.scryfall.com/cards/collection")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(
-            ["identifiers": ids.map { ["id": $0.uuidString.lowercased()] }]
-        )
+        request.httpBody = try JSONEncoder().encode(["identifiers": identifiers])
         return try await page(for: request).data
     }
 
@@ -222,7 +272,7 @@ nonisolated enum ScryfallClient {
         var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200:
             break

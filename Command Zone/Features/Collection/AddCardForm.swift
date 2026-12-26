@@ -62,7 +62,10 @@ struct AddCardForm: View {
                         .cardDetail(
                             $enlargedCard,
                             isSourceHidden: $isChosenCardHidden,
-                            variants: .printings
+                            variants: .printings,
+                            finish: draft.finish,
+                            language: draft.language,
+                            quantity: draft.quantity
                         ) { printing in
                             draft.card = printing
                         },
@@ -251,7 +254,6 @@ struct AddCardForm: View {
                 VStack(spacing: 20) {
                     if let card = draft.card {
                         VStack(alignment: .leading, spacing: 8) {
-                            chosenCardSet(card)
                             chosenCard(card)
                         }
                     }
@@ -285,14 +287,6 @@ struct AddCardForm: View {
         .foregroundStyle(Color.primary)
     }
 
-    private func chosenCardSet(_ card: ScryfallClient.CardResult) -> some View {
-        Text(card.setName)
-            .font(.footnote)
-            // Section headers dim the secondary style even more.
-            .foregroundStyle(Color.secondary)
-            .padding(.horizontal, 16)
-    }
-
     /// The card next to the options for its printing.
     private func chosenCard(_ card: ScryfallClient.CardResult) -> some View {
         Grid(horizontalSpacing: CardGrid.spacing, verticalSpacing: 0) {
@@ -317,6 +311,7 @@ struct AddCardForm: View {
         CardGridItem(
             card: card,
             finish: draft.finish,
+            language: draft.language,
             quantity: draft.quantity,
             isEnlarged: isChosenCardHidden,
             placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil

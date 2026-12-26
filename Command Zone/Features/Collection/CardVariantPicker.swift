@@ -21,7 +21,6 @@ struct CardVariantPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase = Phase.loading
     @State private var isStacked = true
-    @State private var showsProgress = false
 
     var body: some View {
         content
@@ -42,9 +41,6 @@ struct CardVariantPicker: View {
                 onSelect: { _, _, _ in }
             )
             .scrollDisabled(true)
-            .overlay {
-                progress
-            }
         case .loaded(let page):
             CardGrid(
                 firstPage: page,
@@ -66,19 +62,6 @@ struct CardVariantPicker: View {
                 await load()
             }
         }
-    }
-
-    /// Only appears if loading takes a while.
-    private var progress: some View {
-        ProgressView()
-            .padding()
-            .background(.regularMaterial, in: .circle)
-            .opacity(showsProgress ? 1 : 0)
-            .onAppear {
-                withAnimation(.default.delay(0.5)) {
-                    showsProgress = true
-                }
-            }
     }
 
     private func load() async {

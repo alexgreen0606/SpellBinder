@@ -47,10 +47,10 @@ struct CardPrintingOptions: View {
         field("Finish", systemImage: "paintbrush.pointed") {
             if card.finishes.count > 1 {
                 GlassPicker(title: "Finish", selection: $finish, options: card.finishes) { finish in
-                    String(localized: finish.name)
+                    String(localized: card.name(of: finish))
                 }
             } else {
-                staticValue(Text(finish.name))
+                staticValue(Text(card.name(of: finish)))
             }
         }
     }

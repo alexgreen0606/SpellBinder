@@ -11,12 +11,11 @@ final class CollectionCardPresenter {
         let image: Image?
     }
 
-    /// A view that shows a card in the list.
+    /// A view that shows a card in its case in the list.
     fileprivate struct Source {
         let viewID: UUID
         /// In global coordinates.
         let frame: CGRect
-        let isWholeCard: Bool
     }
 
     fileprivate(set) var presentation: Presentation?
@@ -24,8 +23,6 @@ final class CollectionCardPresenter {
     fileprivate var hiddenCardID: String?
     /// Where the cards in the list are, by card ID. Not observed, because they're only needed when zooming.
     @ObservationIgnored fileprivate var sources: [String: Source] = [:]
-    /// Where the list is, without what's behind the bars.
-    @ObservationIgnored fileprivate var listFrame = CGRect.zero
 
     func open(_ card: CollectionCard, image: Image?) {
         // The large card animates itself.
@@ -40,10 +37,9 @@ final class CollectionCardPresenter {
         }
     }
 
-    /// Where a card can zoom from or to. `nil` if it's not on screen.
+    /// Where a card can zoom from or to, even if that's off screen. `nil` if the list hasn't loaded its view.
     fileprivate func source(of cardID: String) -> CardCarouselSource? {
-        guard let source = sources[cardID], source.frame.intersects(listFrame) else { return nil }
-        return CardCarouselSource(frame: source.frame, isSameCard: source.isWholeCard)
+        sources[cardID].map { CardCarouselSource(frame: $0.frame, isSameCard: true) }
     }
 }
 
@@ -52,36 +48,30 @@ private extension CollectionCard {
 }
 
 extension View {
-    /// Lets `presenter` show any of `cards` large. Their views have to use `collectionCardSource`.
+    /// Lets `presenter` show the card of any of `stacks` large. Their views have to use `collectionCardSource`.
     func collectionCardDetail(
         _ presenter: CollectionCardPresenter,
-        cards: [CollectionCard]
+        stacks: [CollectionCardStack]
     ) -> some View {
-        modifier(CollectionCardDetail(presenter: presenter, cards: cards))
+        modifier(CollectionCardDetail(presenter: presenter, stacks: stacks))
     }
 
-    /// Marks the view that a card zooms out of and back into. Set `isWholeCard` to `false` if it only shows
-    /// a part, like the artwork.
-    func collectionCardSource(_ card: CollectionCard, isWholeCard: Bool) -> some View {
-        modifier(CollectionCardSource(card: card, isWholeCard: isWholeCard))
+    /// Marks the `GradedCard` that a card zooms out of and back into.
+    func collectionCardSource(_ card: CollectionCard) -> some View {
+        modifier(CollectionCardSource(card: card))
     }
 }
 
 private struct CollectionCardDetail: ViewModifier {
     @Bindable var presenter: CollectionCardPresenter
-    let cards: [CollectionCard]
+    let stacks: [CollectionCardStack]
 
     func body(content: Content) -> some View {
         content
             .environment(presenter)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { frame in
-                presenter.listFrame = frame
-            }
             // Unlike an overlay, a clear cover also sits above the tab bar.
             .fullScreenCover(item: $presenter.presentation) { presentation in
-                CollectionCardCarousel(presenter: presenter, presentation: presentation, cards: cards)
+                CollectionCardCarousel(presenter: presenter, presentation: presentation, stacks: stacks)
                     .presentationBackground(.clear)
             }
     }
@@ -90,29 +80,32 @@ private struct CollectionCardDetail: ViewModifier {
 private struct CollectionCardCarousel: View {
     let presenter: CollectionCardPresenter
     let presentation: CollectionCardPresenter.Presentation
-    let cards: [CollectionCard]
+    let stacks: [CollectionCardStack]
 
+    @Environment(CardPrices.self) private var prices
     @State private var currentID: String?
 
     init(
         presenter: CollectionCardPresenter,
         presentation: CollectionCardPresenter.Presentation,
-        cards: [CollectionCard]
+        stacks: [CollectionCardStack]
     ) {
         self.presenter = presenter
         self.presentation = presentation
-        self.cards = cards
+        self.stacks = stacks
         _currentID = State(initialValue: presentation.cardID)
     }
 
     var body: some View {
         CardCarousel(
-            items: cards.map { card in
-                CardCarouselItem(
+            items: stacks.map { stack in
+                let card = stack.card
+                return CardCarouselItem(
                     id: card.presentationID,
                     name: card.printedName,
                     url: card.imageURL,
-                    largeURL: card.largeImageURL
+                    largeURL: card.largeImageURL,
+                    details: stack.details(with: prices)
                 )
             },
             currentID: $currentID,
@@ -126,7 +119,6 @@ private struct CollectionCardCarousel: View {
 
 private struct CollectionCardSource: ViewModifier {
     let card: CollectionCard
-    let isWholeCard: Bool
 
     @Environment(CollectionCardPresenter.self) private var presenter
     @State private var id = UUID()
@@ -139,12 +131,11 @@ private struct CollectionCardSource: ViewModifier {
             } action: { frame in
                 presenter.sources[card.presentationID] = CollectionCardPresenter.Source(
                     viewID: id,
-                    frame: frame,
-                    isWholeCard: isWholeCard
+                    frame: frame
                 )
             }
             .onDisappear {
-                // The card may already have a new view, like after switching between rows and a grid.
+                // The card may already have a new view, like if it moved to another row.
                 if presenter.sources[card.presentationID]?.viewID == id {
                     presenter.sources[card.presentationID] = nil
                 }

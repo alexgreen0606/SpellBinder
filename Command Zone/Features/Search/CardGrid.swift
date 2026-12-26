@@ -12,7 +12,7 @@ struct CardGrid: View {
     let variants: [UUID: ScryfallClient.CardResult]
     /// The card to leave a gap for while it's shown elsewhere.
     let hiddenCardID: UUID?
-    /// The card that's shown large elsewhere, which leaves its case empty.
+    /// The card that's shown large elsewhere, which leaves a gap for it.
     let enlargedCardID: UUID?
     /// The card that goes on top of the others when they're stacked. The grid starts scrolled to it.
     let stack: TappedCard?
@@ -26,6 +26,8 @@ struct CardGrid: View {
     @State private var cards: [ScryfallClient.CardResult]
     /// Where to load more cards from, if there are any.
     @State private var nextPage: URL?
+    /// The page to load now, or the last one that was.
+    @State private var requestedPage: URL?
     @State private var didFailToLoadMore = false
 
     init(
@@ -64,39 +66,51 @@ struct CardGrid: View {
     private var grid: some View {
         ScrollView {
             LazyVGrid(columns: Self.columns, spacing: Self.spacing) {
-                Section {
-                    ForEach(cards) { result in
-                        let card = result.oracleID.flatMap { variants[$0] } ?? result
-                        CardGridItem(
-                            card: card,
-                            isEnlarged: card.id == enlargedCardID,
-                            placeholder: card.id == stack?.card.id ? stack?.image : nil
-                        ) { frame, image in
-                            onSelect(card, frame, image)
-                        } onMove: { frame in
-                            onMove(card, frame)
-                        }
-                        // Forgets the previous card's image.
-                        .id(card.id)
-                        .opacity(isHidden(card) ? 0 : 1)
-                        .visualEffect { [stackFrame = isStacked ? stack?.frame : nil] content, proxy in
-                            content.offset(Self.offset(from: proxy.frame(in: .global), to: stackFrame))
-                        }
-                        .zIndex(card.id == stack?.card.id ? 1 : 0)
+                ForEach(cards) { result in
+                    let card = result.oracleID.flatMap { variants[$0] } ?? result
+                    CardGridItem(
+                        card: card,
+                        isEnlarged: card.id == enlargedCardID,
+                        placeholder: card.id == stack?.card.id ? stack?.image : nil
+                    ) { frame, image in
+                        onSelect(card, frame, image)
+                    } onMove: { frame in
+                        onMove(card, frame)
                     }
-                } footer: {
-                    if let nextPage {
-                        loadMoreFooter(for: nextPage)
+                    // Forgets the previous card's image.
+                    .id(card.id)
+                    .opacity(isHidden(card) ? 0 : 1)
+                    .visualEffect { [stackFrame = isStacked ? stack?.frame : nil] content, proxy in
+                        content.offset(Self.offset(from: proxy.frame(in: .global), to: stackFrame))
+                    }
+                    .zIndex(card.id == stack?.card.id ? 1 : 0)
+                    .onAppear {
+                        if result.id == cards.last?.id {
+                            requestedPage = nextPage
+                        }
                     }
                 }
             }
             .padding(.horizontal)
+            // Not a footer of the grid, because the grid would include its height when it guesses how tall
+            // the rows are. After scrolling quickly, that would keep the last row out of reach.
+            if didFailToLoadMore {
+                Button("Couldn’t load more. Try again.") {
+                    Task { await loadMore() }
+                }
+                .padding()
+            }
+        }
+        .task(id: requestedPage) {
+            await loadMore()
         }
         .scrollDismissesKeyboard(.immediately)
         .onChange(of: firstPage.data.map(\.id)) {
             withAnimation {
                 cards = firstPage.data
                 nextPage = firstPage.nextPage
+                requestedPage = nil
+                didFailToLoadMore = false
             }
         }
     }
@@ -111,26 +125,14 @@ struct CardGrid: View {
         return CGSize(width: stackFrame.minX - frame.minX, height: stackFrame.minY - frame.minY)
     }
 
-    /// Loads the next page when it scrolls into view.
-    @ViewBuilder
-    private func loadMoreFooter(for url: URL) -> some View {
-        if didFailToLoadMore {
-            Button("Couldn’t load more. Try again.") {
-                didFailToLoadMore = false
-            }
-            .padding()
-        } else {
-            ProgressView()
-                .padding()
-                .task(id: url) {
-                    await loadMore(from: url)
-                }
-        }
-    }
-
-    private func loadMore(from url: URL) async {
+    /// Loads the requested page, unless it already has been.
+    private func loadMore() async {
+        guard let url = requestedPage, url == nextPage else { return }
+        didFailToLoadMore = false
         do {
             let page = try await ScryfallClient.page(at: url)
+            // The cards may have been replaced while this was loading.
+            guard url == nextPage else { return }
             cards += page.data
             nextPage = page.nextPage
         } catch {
