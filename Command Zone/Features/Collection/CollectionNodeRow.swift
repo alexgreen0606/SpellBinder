@@ -77,7 +77,7 @@ struct CollectionNodeRow: View {
         }
         .swipeActions(edge: .trailing) {
             // Doesn't have the destructive role, because the row would disappear before the user confirms.
-            Button("Remove", systemImage: "trash") {
+            Button("Delete", systemImage: "trash") {
                 deletion = CollectionDeletion(of: CollectionItems(nodes: [node]))
                 isConfirmingDeletion = true
             }

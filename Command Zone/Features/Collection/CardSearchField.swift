@@ -1,11 +1,12 @@
 import SwiftUI
 import SwiftUIIntrospect
 
-/// A glass search bar for finding cards by name, made to sit above the keyboard. Takes focus when it
-/// appears.
+/// A glass search bar for finding cards by name, made to sit above the keyboard.
 struct CardSearchField: View {
     @Binding var text: String
     @FocusState.Binding var isFocused: Bool
+    /// Whether to take focus when it appears.
+    var takesFocus = true
     let onCancel: () -> Void
 
     @State private var selection: TextSelection?
@@ -29,14 +30,14 @@ struct CardSearchField: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .accessibilityHidden(true)
-            TextField("Search card name", text: $text, selection: $selection)
+            TextField("Search card names...", text: $text, selection: $selection)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($isFocused)
                 // Focusing the text field directly works even while its sheet is still opening.
                 .introspect(.textField, on: .iOS(.v27)) { textField in
-                    guard !hasBeenFocused else { return }
+                    guard takesFocus, !hasBeenFocused else { return }
                     DispatchQueue.main.async {
                         textField.becomeFirstResponder()
                     }

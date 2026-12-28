@@ -211,13 +211,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.67059,0.79608,0.93725,0.60000"
+                "solid": "srgb:0.70196,0.80784,0.91765,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.67059,0.79608,0.93725,0.60000"
+                "solid": "srgb:0.70196,0.80784,0.91765,1.00000"
               }
             },
             {
@@ -242,13 +242,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.27059,0.56078,0.86667,0.80000"
+                "solid": "srgb:0.05490,0.40784,0.67059,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.27059,0.56078,0.86667,0.80000"
+                "solid": "srgb:0.05490,0.40784,0.67059,1.00000"
               }
             },
             {
@@ -273,13 +273,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.95294,0.70196,0.67843,0.60000"
+                "solid": "srgb:0.92157,0.62353,0.50980,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.95294,0.70196,0.67843,0.60000"
+                "solid": "srgb:0.92157,0.62353,0.50980,1.00000"
               }
             },
             {
@@ -304,13 +304,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.88235,0.35686,0.29020,0.80000"
+                "solid": "srgb:0.82745,0.12549,0.16471,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.88235,0.35686,0.29020,0.80000"
+                "solid": "srgb:0.82745,0.12549,0.16471,1.00000"
               }
             },
             {
@@ -329,19 +329,19 @@
           }
         },
         {
-          "name": "Purple Text",
+          "name": "Black Text",
           "image-name": "Text.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.80000,0.72549,0.87843,0.60000"
+                "solid": "srgb:0.65098,0.62353,0.61569,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.80000,0.72549,0.87843,0.60000"
+                "solid": "srgb:0.65098,0.62353,0.61569,1.00000"
               }
             },
             {
@@ -360,19 +360,19 @@
           }
         },
         {
-          "name": "Purple Card",
+          "name": "Black Card",
           "image-name": "Card.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.58039,0.40392,0.74118,0.80000"
+                "solid": "srgb:0.08235,0.04314,0.00000,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.58039,0.40392,0.74118,0.80000"
+                "solid": "srgb:0.37647,0.34510,0.32941,1.00000"
               }
             },
             {
@@ -391,19 +391,19 @@
           }
         },
         {
-          "name": "Gold Text",
+          "name": "White Text",
           "image-name": "Text.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.95686,0.86275,0.70196,0.60000"
+                "solid": "srgb:0.97255,0.90588,0.72549,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.95686,0.86275,0.70196,0.60000"
+                "solid": "srgb:0.97647,0.98039,0.95686,1.00000"
               }
             },
             {
@@ -422,19 +422,19 @@
           }
         },
         {
-          "name": "Gold Card",
+          "name": "White Card",
           "image-name": "Card.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.90980,0.69804,0.34902,0.80000"
+                "solid": "srgb:0.80392,0.70588,0.47059,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.90980,0.69804,0.34902,0.80000"
+                "solid": "srgb:0.97255,0.90588,0.72549,1.00000"
               }
             },
             {
@@ -459,13 +459,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.71373,0.83922,0.70980,0.60000"
+                "solid": "srgb:0.76863,0.82745,0.79216,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.71373,0.83922,0.70980,0.60000"
+                "solid": "srgb:0.76863,0.82745,0.79216,1.00000"
               }
             },
             {
@@ -490,13 +490,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.35294,0.65882,0.35294,0.80000"
+                "solid": "srgb:0.00000,0.45098,0.24314,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.35294,0.65882,0.35294,0.80000"
+                "solid": "srgb:0.00000,0.45098,0.24314,1.00000"
               }
             },
             {

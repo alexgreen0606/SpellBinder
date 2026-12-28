@@ -25,10 +25,6 @@ struct CollectionNodeList: View {
         case cards(groupID: CardGroup.ID, start: Int)
     }
 
-    /// How much further in a section's header usually is than its content. Sections without margins have to
-    /// add it to theirs to line up with the others.
-    static let headerInset: CGFloat = 20
-
     /// `nil` for the top level.
     let parent: CollectionNode?
     /// How to sort the cards here. The nodes are always in the user's own order.
@@ -96,8 +92,7 @@ struct CollectionNodeList: View {
                     // The groups have their own headers.
                     Section {
                     } header: {
-                        header
-                            .padding(.leading, Self.headerInset)
+                        cardGridHeader
                     }
                     .listSectionMargins(.horizontal, 0)
                 }
@@ -106,6 +101,8 @@ struct CollectionNodeList: View {
                 }
             }
             .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
+            // The first section goes right below the toolbar, which has the title.
+            .contentMargins(.top, 0, for: .scrollContent)
             .onGeometryChange(for: CGRect.self) { geometry in
                 let frame = geometry.frame(in: .global)
                 let insets = geometry.safeAreaInsets
@@ -132,11 +129,18 @@ struct CollectionNodeList: View {
                 }
             }
         }
-        .cardCarousel(cardPresenter) {
+        .collectionCardCarousel(cardPresenter) {
+            groups.flatMap(\.stacks)
+        } items: {
             // Leaves out the ones that are hidden, because they have no place to zoom back into.
             groups.filter { !collapsedGroups.contains($0) }
-                .flatMap(\.stacks)
-                .map { $0.carouselItem(with: prices, showsQuantity: true) }
+                .flatMap { group in
+                    group.stacks.enumerated().map { index, stack in
+                        var item = stack.carouselItem(with: prices, showsQuantity: true)
+                        item.column = index % CollectionCardGridRow.columnCount
+                        return item
+                    }
+                }
         }
         .background {
             if parent == nil {
@@ -215,7 +219,7 @@ struct CollectionNodeList: View {
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
-            Button("Remove", systemImage: "trash") {
+            Button(selection.nodeIDs.isEmpty ? "Remove" : "Delete", systemImage: "trash") {
                 deletion = CollectionDeletion(of: selectedItems)
                 isConfirmingDeletion = true
             }
@@ -259,6 +263,14 @@ struct CollectionNodeList: View {
         if parent == nil {
             Text("Collection")
         }
+    }
+
+    /// The same, but above cards. Lines up with the first one, instead of being further in like the headers of
+    /// other sections.
+    private var cardGridHeader: some View {
+        header
+            .padding(.leading)
+            .listRowInsets(.leading, 0)
     }
 
     private var isEmpty: Bool { nodes.isEmpty && cards.isEmpty }
@@ -338,9 +350,8 @@ struct CollectionNodeList: View {
                             collapsedGroups.toggle(group)
                         }
                     }
-                    // Lines up with the headers of the other sections, which have the usual margin too.
+                    // Lines up with the cards.
                     .padding(.horizontal)
-                    .padding(.horizontal, Self.headerInset)
                     .id(Row.groupHeader(group.id))
                 }
                 if isExpanded {
@@ -363,8 +374,7 @@ struct CollectionNodeList: View {
             .selectionDisabled()
         } header: {
             if group.name == nil, nodes.isEmpty {
-                header
-                    .padding(.leading, Self.headerInset)
+                cardGridHeader
             }
         }
         // Otherwise the section's rounded corners would cut off the cards in its corners.
@@ -400,7 +410,7 @@ struct CollectionNodeList: View {
             }
             Divider()
             ForEach(CollectionKind.allCases, id: \.self) { kind in
-                Button("Add \(kind.name)", systemImage: kind.systemImage) {
+                Button("Create \(kind.name)", systemImage: kind.systemImage) {
                     navigator.sheet = .node(kind, parent: parent)
                 }
             }

@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// A sheet for adding a place to keep cards, like a shelf or a box, or changing the name and color of one.
+/// A sheet for creating a place to keep cards, like a shelf or a box, or changing the name and color of one.
 struct NodeFormView: View {
     private enum Action {
         /// The parent is `nil` for the top level of the collection.
@@ -44,7 +44,7 @@ struct NodeFormView: View {
 
     private var title: Text {
         switch action {
-        case .add(let kind, _): Text("New \(kind.name)")
+        case .add(let kind, _): Text("Create \(kind.name)")
         case .edit(let node): node.kind.map { Text("Edit \($0.name)") } ?? Text("Edit")
         }
     }

@@ -6,6 +6,7 @@ struct SearchView: View {
     /// colorless cards.
     private static let isColorFilterEnabled = false
 
+    @Environment(CollectionNavigator.self) private var navigator
     @State private var category = SearchCategory.cards
     @State private var searchText = ""
     @State private var selectedColors = Set(ManaColor.allCases)
@@ -44,8 +45,12 @@ struct SearchView: View {
                 }
         }
         // Captures the pages, because the large card would only see the first ones otherwise.
-        .cardCarousel(cardPresenter) { [openPages] in
-            (openPages?.cards ?? []).map { CardCarouselItem($0) }
+        .cardCarousel(cardPresenter, actions: CardCarouselActions(onAdd: add)) { [openPages] in
+            (openPages?.cards ?? []).enumerated().map { index, card in
+                var item = CardCarouselItem(card)
+                item.column = index % CardGrid.columns.count
+                return item
+            }
         } onShow: { [openPages] cardID in
             // Loads more results before the user swipes to the last one.
             if let openPages, openPages.cards.suffix(10).contains(where: { $0.id == cardID }) {
@@ -63,6 +68,16 @@ struct SearchView: View {
                 .foregroundStyle(.white)
             }
         }
+    }
+
+    /// Opens the sheet for adding a card in place of the large one.
+    private func add(_ expandedCard: ExpandedCard, flight: CardFlight) {
+        guard let card = openPages?.cards.first(where: { $0.id == expandedCard.item.id }) else { return }
+        navigator.sheet = .card(
+            destination: nil,
+            card: TappedCard(card: card, frame: .zero, image: expandedCard.image),
+            flight: flight
+        )
     }
 
     private var categoryPicker: some View {
@@ -89,6 +104,8 @@ struct SearchView: View {
                 openPages = pages
                 cardPresenter.open(tappedCard.id, image: tappedCard.image)
             }
+            // Keeps the first row away from the picker above it.
+            .contentMargins(.top, 12, for: .scrollContent)
         case .sets:
             ContentUnavailableView("Set Search Coming Soon", systemImage: "rectangle.stack")
         case .decks:
@@ -101,4 +118,5 @@ struct SearchView: View {
     SearchView()
         .modelContainer(for: CollectionNode.self, inMemory: true)
         .environment(CardPrices())
+        .environment(CollectionNavigator())
 }

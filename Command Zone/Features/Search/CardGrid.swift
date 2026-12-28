@@ -97,7 +97,7 @@ struct CardGrid: View {
     }
 
     nonisolated private static func offset(from frame: CGRect, to stackFrame: CGRect?) -> CGSize {
-        guard let stackFrame else { return .zero }
+        guard let stackFrame, !stackFrame.isEmpty else { return .zero }
         return CGSize(width: stackFrame.minX - frame.minX, height: stackFrame.minY - frame.minY)
     }
 }

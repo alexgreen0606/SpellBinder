@@ -46,6 +46,11 @@ final class CollectionCard: CardEntry {
     var largeImageURL: URL?
     /// Just the artwork.
     var artURL: URL?
+    /// Whether the back has images of its own. `nil` if that isn't known yet.
+    var hasBackImages: Bool?
+    /// Like `imageURL`, but for the back.
+    var backImageURL: URL?
+    var largeBackImageURL: URL?
 
     init(
         card: ScryfallClient.CardResult,
@@ -80,6 +85,9 @@ final class CollectionCard: CardEntry {
         imageURL = card.imageURL
         largeImageURL = card.largeImageURL
         artURL = card.artURL
+        hasBackImages = card.hasBackImages
+        backImageURL = card.backImageURL
+        largeBackImageURL = card.largeBackImageURL
     }
 
     /// Matches the cards directly inside `node`, or at the top level if it's `nil`.
@@ -155,7 +163,7 @@ final class CollectionCard: CardEntry {
 
     /// Whether it was saved by an older version of the app that didn't know about every detail.
     var isMissingDetails: Bool {
-        largeImageURL == nil || artURL == nil || foilTreatmentName == nil || rarityName == nil
+        largeImageURL == nil || artURL == nil || foilTreatmentName == nil || rarityName == nil || hasBackImages == nil
     }
 
     /// Turns every copy into another printing, finish, or language.
@@ -182,6 +190,9 @@ final class CollectionCard: CardEntry {
         imageURL = images?.normal
         largeImageURL = images?.large
         artURL = images?.artCrop
+        hasBackImages = card.backImages != nil
+        backImageURL = card.backImages?.normal
+        largeBackImageURL = card.backImages?.large
     }
 
     /// The same for cards that only differ in where they are and when they were added.

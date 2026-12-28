@@ -49,6 +49,11 @@ struct CollectionCardStack: Identifiable {
 
     var isInOneLanguage: Bool { copies.allSatisfy { $0.language == card.language } }
 
+    /// Every copy.
+    var items: CollectionItems {
+        CollectionItems(copies: copies.map { CollectionItems.Copies(card: $0, quantity: $0.quantity) })
+    }
+
     /// How many copies to take of each card to get `quantity` in total, starting with the first ones.
     func quantities(upTo quantity: Int) -> [CollectionCard.ID: Int] {
         var remaining = quantity
@@ -79,6 +84,7 @@ struct CollectionCardStack: Identifiable {
             name: card.printedName,
             url: card.imageURL,
             largeURL: card.largeImageURL,
+            back: card.back,
             details: details(with: prices, showsQuantity: showsQuantity),
             summary: CardSummary(of: card)
         )

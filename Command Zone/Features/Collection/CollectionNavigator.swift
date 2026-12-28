@@ -4,10 +4,15 @@ import SwiftUI
 @Observable
 final class CollectionNavigator {
     enum Sheet: Identifiable {
-        /// Adds a card, starting with a node to add it to, or `nil` for the top level.
-        case card(destination: CollectionNode?)
-        /// Changes every copy in a stack.
-        case editCard(CollectionCardStack)
+        /// Adds a card, starting with a node to add it to, or `nil` for the top level. Starts with the
+        /// variants of a card if there is one. The flight takes that to its place among them.
+        case card(
+            destination: CollectionNode?,
+            card: TappedCard? = nil,
+            flight: CardFlight? = nil
+        )
+        /// Changes every copy in a stack. The flight takes the card to its place in the form.
+        case editCard(CollectionCardStack, flight: CardFlight? = nil)
         /// Adds a node to another one, or `nil` for the top level.
         case node(CollectionKind, parent: CollectionNode?)
         case edit(CollectionNode)
@@ -40,6 +45,15 @@ final class CollectionNavigator {
     /// Does the same for a node, without opening the node itself.
     func reveal(_ node: CollectionNode) {
         reveal(node.uuid, in: node.parent)
+    }
+
+    /// Waits until the list has scrolled to the revealed node or card. That can take a moment if the list wasn't on
+    /// screen yet, like in another tab. Gives up after a while, in case the list never gets there.
+    func waitUntilRevealed() async {
+        let deadline = ContinuousClock.now + .seconds(1.5)
+        while revealedID != nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     private func reveal(_ id: UUID, in parent: CollectionNode?) {

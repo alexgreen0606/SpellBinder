@@ -7,13 +7,14 @@ struct CardGridItem: View {
     var finish: CardFinish?
     /// Which language to show, or `nil` for the card's own.
     var language: CardLanguage?
-    /// Shown until the card's own image loads.
+    /// Shown until the image of the card's front loads.
     var placeholder: Image?
-    /// Called with the frame of the card's case in global coordinates, and its image if that has loaded.
+    /// Called with the frame of the card's case in global coordinates, and the image of its front if that has
+    /// loaded.
     let onSelect: (CGRect, Image?) -> Void
     /// Called with the case's new frame in global coordinates whenever it moves.
     let onMove: (CGRect) -> Void
-    /// Called with the card's image once it loads.
+    /// Called with the image of the card's front once it loads.
     var onLoad: (Image) -> Void = { _ in }
 
     @State private var frame = CGRect.zero
@@ -30,9 +31,10 @@ struct CardGridItem: View {
                     language: language
                 )
             ) {
-                CardImageView(
+                CardSidesView(
                     name: card.printedName,
                     url: card.images?.normal,
+                    back: card.back,
                     placeholder: placeholder,
                     onLoad: { newImage in
                         image = newImage

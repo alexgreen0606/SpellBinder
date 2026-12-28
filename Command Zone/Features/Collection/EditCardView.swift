@@ -10,6 +10,8 @@ struct EditCardView: View {
 
     /// Has to be kept in one place, in one language.
     let stack: CollectionCardStack
+    /// Brings the card to its place in the form.
+    private let flight: CardFlight?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -18,8 +20,9 @@ struct EditCardView: View {
     @State private var draft: CardDraft
     @State private var isSearching = false
 
-    init(editing stack: CollectionCardStack) {
+    init(editing stack: CollectionCardStack, flight: CardFlight? = nil) {
         self.stack = stack
+        self.flight = flight
         _draft = State(
             initialValue: CardDraft(
                 finish: stack.card.finish,
@@ -82,7 +85,8 @@ struct EditCardView: View {
                 draft: $draft,
                 isSearching: $isSearching,
                 // Imports can have more copies than the form usually allows.
-                maxQuantity: max(CardForm.maxQuantity, stack.quantity)
+                maxQuantity: max(CardForm.maxQuantity, stack.quantity),
+                flight: flight
             )
         case .failed:
             LoadFailedView {

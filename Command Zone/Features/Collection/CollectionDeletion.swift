@@ -3,6 +3,8 @@ import SwiftUI
 
 /// Items to delete, and what to ask before that. Deleting a node also deletes everything inside it.
 ///
+/// The text says that nodes are deleted, but that cards are removed. If there are both, it says that they're deleted.
+///
 /// Decides the text right away, because the models can't be read anymore once they're deleted.
 struct CollectionDeletion {
     let title: String
@@ -21,8 +23,8 @@ struct CollectionDeletion {
         let quantity = items.cardCount
 
         if let node = nodes.first, nodes.count == 1, copies.isEmpty {
-            title = String(localized: "Remove \(noun) \"\(node.name)\"?")
-            buttonTitle = String(localized: "Remove \(noun.localizedCapitalized)")
+            title = String(localized: "Delete \(noun) \"\(node.name)\"?")
+            buttonTitle = String(localized: "Delete \(noun.localizedCapitalized)")
         } else if let card = Self.onlyCard(in: copies), nodes.isEmpty {
             let ownedQuantity = Self.ownedQuantity(of: copies)
             if ownedQuantity == 1 {
@@ -38,15 +40,20 @@ struct CollectionDeletion {
             }
         } else {
             let summary = "\(items.count.formatted()) \(noun.localizedCapitalized)"
-            title = String(localized: "Remove \(summary)?")
-            buttonTitle = String(localized: "Remove \(summary)")
+            if nodes.isEmpty {
+                title = String(localized: "Remove \(summary)?")
+                buttonTitle = String(localized: "Remove \(summary)")
+            } else {
+                title = String(localized: "Delete \(summary)?")
+                buttonTitle = String(localized: "Delete \(summary)")
+            }
         }
 
         let placeCount = Set(copies.map(\.card.container?.uuid)).count
         if nodes.contains(where: { Self.hasContents($0) }) {
             let contents = items.count == 1
-                ? String(localized: "Contents within this \(noun) will also be removed.")
-                : String(localized: "Contents within these \(noun) will also be removed.")
+                ? String(localized: "Contents within this \(noun) will also be deleted.")
+                : String(localized: "Contents within these \(noun) will also be deleted.")
             message = "\(contents) \(warning)"
         } else if nodes.isEmpty, placeCount > 1, Self.onlyCard(in: copies) != nil {
             message = "\(String(localized: "The copies are in \(placeCount) different places.")) \(warning)"

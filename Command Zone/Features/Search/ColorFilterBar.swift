@@ -30,7 +30,7 @@ struct ColorFilterBar: View {
     }
 }
 
-extension ManaColor {
+private extension ManaColor {
     var symbol: ImageResource {
         switch self {
         case .white: .manaWhite

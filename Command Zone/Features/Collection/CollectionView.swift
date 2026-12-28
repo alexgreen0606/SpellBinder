@@ -7,15 +7,16 @@ struct CollectionView: View {
         let isActive: Bool
     }
 
+    @Environment(CollectionNavigator.self) private var navigator
     @Environment(CardPrices.self) private var prices
     @Environment(\.scenePhase) private var scenePhase
     @Query private var cards: [CollectionCard]
     // For the top level, which isn't a node that could store them.
     @AppStorage("cardSorting") private var sorting = CardSorting()
     @AppStorage("cardGrouping") private var grouping = CardGrouping.ungrouped
-    @State private var navigator = CollectionNavigator()
 
     var body: some View {
+        @Bindable var navigator = navigator
         NavigationStack(path: $navigator.path) {
             CollectionNodeList(parent: nil, sorting: $sorting, grouping: $grouping)
                 // Only names the back button. The list has its own titles.
@@ -26,17 +27,6 @@ struct CollectionView: View {
                     CollectionNodePage(node: node)
                 }
         }
-        // Not in the lists, because adding a card can replace the list that it was added from.
-        .sheet(item: $navigator.sheet) { sheet in
-            switch sheet {
-            case .card(let destination): AddCardView(destination: destination)
-            case .editCard(let stack): EditCardView(editing: stack)
-            case .node(let kind, let parent): NodeFormView(adding: kind, to: parent)
-            case .edit(let node): NodeFormView(editing: node)
-            case .manaBoxImport(let destination): ManaBoxImportView(destination: destination)
-            }
-        }
-        .environment(navigator)
         // Loads the price of every card, because each node shows the value of everything inside it.
         .task(id: RefreshID(cardCount: cards.count, isActive: scenePhase == .active)) {
             guard scenePhase == .active else { return }
@@ -73,7 +63,9 @@ private struct CollectionNodePage: View {
             }
         )
         .navigationTitle(node.name)
-        .toolbarTitleDisplayMode(.large)
+        .toolbarTitleDisplayMode(.inline)
+        // Keeps the title on the left, next to the back button.
+        .toolbarRole(.editor)
     }
 }
 
@@ -81,4 +73,5 @@ private struct CollectionNodePage: View {
     CollectionView()
         .modelContainer(for: CollectionNode.self, inMemory: true)
         .environment(CardPrices())
+        .environment(CollectionNavigator())
 }

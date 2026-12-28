@@ -3,8 +3,8 @@ import SwiftUI
 /// A grid of every printing of a card to choose from. Chooses the card itself if it's the only printing
 /// with its name, like one that's named after another character.
 ///
-/// The card stays where it was tapped while its printings load. Then it slides to its place in the
-/// grid as the other printings slide out from behind it.
+/// The card stays where it was tapped while its printings load, or in the grid's first place if it wasn't on screen
+/// yet. Then it slides to its place in the grid as the other printings slide out from behind it.
 struct CardVariantPicker: View {
     private enum Phase {
         case loading
@@ -13,14 +13,39 @@ struct CardVariantPicker: View {
     }
 
     /// The tapped card.
-    let source: TappedCard
+    let tappedCard: TappedCard
     /// The card to leave a gap for while it's shown elsewhere.
     let hiddenCardID: UUID?
+    /// Brings the card to the grid's first place, if it isn't on screen yet.
+    let flight: CardFlight?
     let onSelect: (TappedCard) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase = Phase.loading
     @State private var isStacked = true
+    /// Where the grid's first place is, in global coordinates.
+    @State private var firstFrame = CGRect.zero
+
+    init(
+        source: TappedCard,
+        hiddenCardID: UUID?,
+        flight: CardFlight? = nil,
+        onSelect: @escaping (TappedCard) -> Void
+    ) {
+        tappedCard = source
+        self.hiddenCardID = hiddenCardID
+        self.flight = flight
+        self.onSelect = onSelect
+    }
+
+    /// The tapped card and where it is while its printings load.
+    private var source: TappedCard {
+        var source = tappedCard
+        if source.frame.isEmpty {
+            source.frame = firstFrame
+        }
+        return source
+    }
 
     var body: some View {
         content
@@ -35,10 +60,15 @@ struct CardVariantPicker: View {
         case .loading:
             CardGrid(
                 firstPage: ScryfallClient.CardPage(data: [source.card], nextPage: nil),
-                hiddenCardID: hiddenCardID,
-                stack: source,
+                hiddenCardID: flight?.isFlying == true ? tappedCard.id : hiddenCardID,
+                // Without a frame, it stays in the first place and reports where that is.
+                stack: tappedCard,
                 isStacked: true,
-                onSelect: { _, _ in }
+                onSelect: { _, _ in },
+                onMove: { _, frame in
+                    firstFrame = frame
+                    flight?.land(at: frame)
+                }
             )
             .scrollDisabled(true)
         case .loaded(let page):
@@ -65,8 +95,9 @@ struct CardVariantPicker: View {
     }
 
     private func load() async {
-        let card = source.card
+        let card = tappedCard.card
         guard let oracleID = card.oracleID else {
+            await flight?.waitUntilEnd()
             onSelect(source)
             return
         }
@@ -74,6 +105,8 @@ struct CardVariantPicker: View {
         phase = .loading
         do {
             let printings = try await ScryfallClient.allPrintings(oracleID: oracleID)
+            // The card can only slide on once it's here.
+            await flight?.waitUntilEnd()
             guard !Task.isCancelled else { return }
             if printings.count(where: { $0.printedName == card.printedName }) > 1 {
                 phase = .loaded(ScryfallClient.CardPage(data: printings, nextPage: nil))

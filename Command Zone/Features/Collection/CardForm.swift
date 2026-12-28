@@ -34,10 +34,12 @@ struct CardForm: View {
     @Binding var draft: CardDraft
     /// Has to start as `true` if there's no card yet.
     @Binding var isSearching: Bool
-    var maxQuantity = Self.maxQuantity
+    let maxQuantity: Int
+    /// Brings the card that the form starts with to its place, either in the form or among its variants.
+    let flight: CardFlight?
 
-    @State private var search = CardSearch()
-    @State private var searchText = ""
+    @State private var search: CardSearch
+    @State private var searchText: String
     /// The search result whose printings are being shown, and where it was tapped.
     @State private var searchedCard: TappedCard?
     /// Shows the chosen card large.
@@ -52,6 +54,23 @@ struct CardForm: View {
     @State private var isChoosingDestination = false
     @FocusState private var isSearchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// If there's a `startingCard`, the search starts with its variants.
+    init(
+        draft: Binding<CardDraft>,
+        isSearching: Binding<Bool>,
+        maxQuantity: Int = Self.maxQuantity,
+        startingCard: TappedCard? = nil,
+        flight: CardFlight? = nil
+    ) {
+        _draft = draft
+        _isSearching = isSearching
+        self.maxQuantity = maxQuantity
+        self.flight = flight
+        _search = State(initialValue: startingCard.map { CardSearch(startingWith: $0.card) } ?? CardSearch())
+        _searchText = State(initialValue: startingCard?.card.printedName ?? "")
+        _searchedCard = State(initialValue: startingCard)
+    }
 
     var body: some View {
         ZStack {
@@ -106,12 +125,19 @@ struct CardForm: View {
                 CardVariantPicker(
                     source: searchedCard,
                     hiddenCardID: destination == nil ? nil : slidingCard?.id,
+                    flight: flight,
                     onSelect: choose
                 )
             }
         }
         .safeAreaBar(edge: .bottom) {
-            CardSearchField(text: $searchText, isFocused: $isSearchFocused, onCancel: endSearch)
+            CardSearchField(
+                text: $searchText,
+                isFocused: $isSearchFocused,
+                // The keyboard would cover some of the variants.
+                takesFocus: searchedCard == nil,
+                onCancel: endSearch
+            )
                 .padding(.horizontal)
                 .padding(.bottom, 8)
         }
@@ -147,7 +173,7 @@ struct CardForm: View {
                 if let card = draft.card {
                     Text(card.printedName)
                 } else {
-                    Text("Search card name")
+                    Text("Search card names...")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -313,6 +339,7 @@ struct CardForm: View {
                 image: card.id == formCard?.id ? formCard?.image : nil
             )
             slideCard(to: frame, in: .form)
+            flight?.land(at: frame)
         } onLoad: { image in
             if card.id == formCard?.id {
                 formCard?.image = image
@@ -320,7 +347,7 @@ struct CardForm: View {
         }
         // Forgets the previous card's image.
         .id(card.id)
-        .opacity(destination == nil ? 1 : 0)
+        .opacity(destination == nil && flight?.isFlying != true ? 1 : 0)
     }
 
     /// Just the chosen card, so there's nothing to swipe to.

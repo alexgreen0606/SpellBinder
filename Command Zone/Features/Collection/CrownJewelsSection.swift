@@ -31,13 +31,12 @@ struct CrownJewelsSection: View {
                 .scrollIndicators(.hidden)
                 // Otherwise it would cut off the shadows and badges.
                 .scrollClipDisabled()
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Favorites")
                 .environment(presenter)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-            } header: {
-                Text("Favorites")
-                    .padding(.leading, CollectionNodeList.headerInset)
             }
             // The cards scroll all the way to the edges of the screen.
             .listSectionMargins(.horizontal, 0)

@@ -16,9 +16,9 @@ enum SearchCategory: CaseIterable {
 
     var searchPrompt: LocalizedStringKey {
         switch self {
-        case .cards: "Card name"
-        case .sets: "Set name"
-        case .decks: "Deck name"
+        case .cards: "Search card names..."
+        case .sets: "Search set names..."
+        case .decks: "Search deck names..."
         }
     }
 }

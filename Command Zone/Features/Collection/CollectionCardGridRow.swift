@@ -63,6 +63,7 @@ struct CollectionCardGridItem: View {
     @Environment(CardPresenter.self) private var presenter
     @Environment(CardPrices.self) private var prices
     @Environment(CollectionNavigator.self) private var navigator
+    /// The image of the card's front, if it has loaded.
     @State private var image: Image?
     @State private var badgeSize = CGSize.zero
     @State private var deletion: CollectionDeletion?
@@ -165,9 +166,12 @@ struct CollectionCardGridItem: View {
             isSelected: selectedQuantity.map { $0.wrappedValue > 0 },
             onBadgeResize: { badgeSize = $0 }
         ) {
-            CardImageView(name: card.printedName, url: card.imageURL) { newImage in
-                image = newImage
-            }
+            CardSidesView(
+                name: card.printedName,
+                url: card.imageURL,
+                back: card.back,
+                onLoad: { image = $0 }
+            )
         }
         // Leaves its space empty while the card is shown large.
         .cardSource(card.uuid)
@@ -178,10 +182,7 @@ struct CollectionCardGridItem: View {
     }
 
     private func confirmDeletion() {
-        let items = CollectionItems(
-            copies: stack.copies.map { CollectionItems.Copies(card: $0, quantity: $0.quantity) }
-        )
-        deletion = CollectionDeletion(of: items)
+        deletion = CollectionDeletion(of: stack.items)
         isConfirmingDeletion = true
     }
 }

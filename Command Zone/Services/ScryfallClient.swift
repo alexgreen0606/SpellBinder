@@ -27,6 +27,8 @@ nonisolated enum ScryfallClient {
         let printedName: String
         /// Pictures of the front.
         let images: ImageURIs?
+        /// Pictures of the back, if it isn't the usual one.
+        let backImages: ImageURIs?
         /// Shared by every printing of the same card.
         let oracleID: UUID?
         let setCode: String
@@ -49,6 +51,8 @@ nonisolated enum ScryfallClient {
         let foilTreatment: FoilTreatment?
         /// The market price in US dollars of each finish that has one.
         let prices: [CardFinish: Decimal]
+        let facts: CardFacts
+        let links: CardLinks
 
         private enum CodingKeys: String, CodingKey {
             case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
@@ -83,13 +87,17 @@ nonisolated enum ScryfallClient {
                 promoTypes: try container.decodeIfPresent([String].self, forKey: .promoTypes) ?? []
             )
             prices = try container.decode(Prices.self, forKey: .prices).byFinish
+            facts = try CardFacts(from: decoder)
+            links = try CardLinks(from: decoder)
             // Reversible cards only have an oracle ID on their faces.
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
                 ?? sides.first?.oracleId
 
             // Cards with two physical sides have an image per side instead of a shared one.
-            images = try container.decodeIfPresent(ImageURIs.self, forKey: .imageUris)
-                ?? sides.lazy.compactMap(\.imageUris).first
+            let sharedImages = try container.decodeIfPresent(ImageURIs.self, forKey: .imageUris)
+            let sideImages = sides.compactMap(\.imageUris)
+            images = sharedImages ?? sideImages.first
+            backImages = sharedImages == nil ? sideImages.dropFirst().first : nil
         }
 
         /// What this printing's version of a finish is called.
@@ -170,17 +178,23 @@ nonisolated enum ScryfallClient {
         )
     }
 
-    /// All of a card's printings, newest first.
+    /// All of a card's printings, newest first. Calls `onPageLoad` with each page of them as it loads.
     @concurrent
-    static func allPrintings(oracleID: UUID) async throws -> [CardResult] {
+    @discardableResult
+    static func allPrintings(
+        oracleID: UUID,
+        onPageLoad: @MainActor @Sendable ([CardResult]) -> Void = { _ in }
+    ) async throws -> [CardResult] {
         let query = "oracleid:\(oracleID.uuidString.lowercased())"
         var page = try await page(at: searchURL(query: query, order: "released", unique: "prints"))
         var cards = page.data
+        await onPageLoad(page.data)
         // Basic lands have enough printings to need several pages.
         while let nextPage = page.nextPage {
             try await Task.sleep(for: .milliseconds(500))
             page = try await self.page(at: nextPage)
             cards += page.data
+            await onPageLoad(page.data)
         }
         return cards
     }
@@ -197,6 +211,30 @@ nonisolated enum ScryfallClient {
             }
             return first.name.localizedStandardCompare(second.name) == .orderedAscending
         }
+    }
+
+    /// An official explanation of how a card works.
+    struct Ruling: Decodable, Sendable {
+        /// Like `2018-06-08`.
+        let publishedAt: String
+        let comment: String
+
+        /// Midnight on the day that it came out, in the user's time zone so that it shows as the same day.
+        var date: Date? {
+            try? Date(publishedAt, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        }
+    }
+
+    /// The rulings for a card, which are the same for each of its printings.
+    @concurrent
+    static func rulings(printingID: UUID) async throws -> [Ruling] {
+        struct RulingList: Decodable {
+            let data: [Ruling]
+        }
+
+        let url = URL(string: "https://api.scryfall.com/cards")!
+            .appending(components: printingID.uuidString.lowercased(), "rulings")
+        return try await load(RulingList.self, for: URLRequest(url: url))?.data ?? []
     }
 
     /// What to look up one printing by.
@@ -246,6 +284,15 @@ nonisolated enum ScryfallClient {
 
     @concurrent
     private static func page(for request: URLRequest) async throws -> CardPage {
+        try await load(CardPage.self, for: request) ?? CardPage(data: [], nextPage: nil)
+    }
+
+    /// `nil` if nothing matches.
+    @concurrent
+    private static func load<Value: Decodable & Sendable>(
+        _ type: Value.Type,
+        for request: URLRequest
+    ) async throws -> Value? {
         var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -255,14 +302,14 @@ nonisolated enum ScryfallClient {
             break
         case 404:
             // Scryfall reports "no matches" as a 404.
-            return CardPage(data: [], nextPage: nil)
+            return nil
         default:
             throw URLError(.badServerResponse)
         }
 
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(CardPage.self, from: data)
+        return try decoder.decode(type, from: data)
     }
 
     private static func searchURL(query: String, order: String, unique: String = "cards") -> URL {
