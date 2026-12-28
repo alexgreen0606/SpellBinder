@@ -39,6 +39,7 @@ struct RootView: View {
         }
         // Selecting the search tab turns the tab bar into a search field and opens the keyboard.
         .tabViewSearchActivation(.searchTabSelection)
+        .tabBarMinimizeBehavior(.onScrollDown)
         .softToolbars()
     }
 }

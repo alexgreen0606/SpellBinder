@@ -11,6 +11,8 @@ struct LargeGradedCard<Card: View>: View {
     /// The width of the small card's case, or `nil` if there isn't one to look like.
     let smallWidth: CGFloat?
     let isZoomed: Bool
+    /// Whether the case is made of glass, which blurs what's behind it, or invisible.
+    var hasGlass = true
     /// Has to have the proportions of `CardShape`.
     @ViewBuilder let card: Card
 
@@ -39,7 +41,7 @@ struct LargeGradedCard<Card: View>: View {
         }
         .padding(GradedCardMetrics.padding * scale)
         .frame(width: width)
-        .glassEffect(.regular, in: GradedCardShape())
+        .glassEffect(hasGlass ? .regular : .identity, in: GradedCardShape())
         .overlay(alignment: .bottomTrailing) {
             if details.quantity > 1 {
                 QuantityBadge(quantity: details.quantity, scale: LargeGradedCardMetrics.scale)

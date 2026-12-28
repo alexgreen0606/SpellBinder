@@ -7,52 +7,62 @@ import SwiftUI
 struct CollectionCardGridRow: View {
     static let columnCount = CardGrid.columns.count
 
-    let cards: ArraySlice<CollectionCard>
+    let stacks: ArraySlice<CollectionCardStack>
     /// How many copies of each card are selected, or `nil` while they can't be.
     let selection: Binding<[CollectionCard.ID: Int]>?
 
     var body: some View {
         HStack(alignment: .top, spacing: CardGrid.spacing) {
-            ForEach(cards) { card in
+            ForEach(stacks) { stack in
                 CollectionCardGridItem(
-                    stack: CollectionCardStack(card),
-                    selectedQuantity: selectedQuantity(of: card)
+                    stack: stack,
+                    selectedQuantity: selectedQuantity(of: stack),
+                    showsQuantity: true
                 )
                 .frame(maxWidth: .infinity)
             }
             // Keeps the cards in an incomplete row the same size.
-            ForEach(cards.count..<Self.columnCount, id: \.self) { _ in
+            ForEach(stacks.count..<Self.columnCount, id: \.self) { _ in
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: 0)
             }
         }
     }
 
-    private func selectedQuantity(of card: CollectionCard) -> Binding<Int>? {
+    private func selectedQuantity(of stack: CollectionCardStack) -> Binding<Int>? {
         guard let selection else { return nil }
         return Binding {
-            selection.wrappedValue[card.id] ?? 0
+            stack.copies.reduce(0) { $0 + (selection.wrappedValue[$1.id] ?? 0) }
         } set: { quantity in
-            selection.wrappedValue[card.id] = quantity > 0 ? quantity : nil
+            // All at once, so that it only counts as one change.
+            var quantities = selection.wrappedValue
+            for card in stack.copies {
+                quantities[card.id] = nil
+            }
+            quantities.merge(stack.quantities(upTo: quantity)) { $1 }
+            selection.wrappedValue = quantities
         }
     }
 }
 
-/// A card in the collection. Tapping it shows it large, so it needs `collectionCardDetail`. Holding it opens
-/// a menu to delete it.
+/// A card in the collection. Tapping it shows it large, so it needs `cardCarousel`. Holding it opens
+/// a menu to edit or delete it.
 ///
 /// While it can be selected, tapping it only selects one copy, or deselects all of them, and there's no
 /// menu. If there are several copies, a selected card shows how many are, between buttons to select more or
 /// fewer.
 struct CollectionCardGridItem: View {
-    /// Everything that this counts and deletes.
+    /// Everything that this counts, edits, and deletes.
     let stack: CollectionCardStack
     /// How many copies are selected, or `nil` while they can't be.
     var selectedQuantity: Binding<Int>?
+    /// Whether there's a badge with the number of copies. Only makes sense in the place where they're kept.
+    var showsQuantity = false
 
     @Environment(\.modelContext) private var modelContext
-    @Environment(CollectionCardPresenter.self) private var presenter
+    @Environment(CardPresenter.self) private var presenter
     @Environment(CardPrices.self) private var prices
+    @Environment(CollectionNavigator.self) private var navigator
     @State private var image: Image?
     @State private var badgeSize = CGSize.zero
     @State private var deletion: CollectionDeletion?
@@ -65,15 +75,31 @@ struct CollectionCardGridItem: View {
     private var isSelected: Bool { (selectedQuantity?.wrappedValue ?? 0) > 0 }
 
     private var deleteTitle: String {
-        quantity > 1 ? String(localized: "Delete \(quantity) Copies") : String(localized: "Delete Card")
+        quantity > 1 ? String(localized: "Remove \(quantity) Copies") : String(localized: "Remove Card")
+    }
+
+    /// Why these copies can't be edited together, which only happens among the crown jewels.
+    private var editingProblem: String? {
+        if !stack.isInOnePlace {
+            return String(localized: "Copies are in different places")
+        }
+        return stack.isInOneLanguage ? nil : String(localized: "Copies are in different languages")
     }
 
     var body: some View {
         ContextMenuContainer(
-            outline: BadgedGradedCardShape(badgeSize: quantity > 1 ? badgeSize : nil),
+            outline: BadgedGradedCardShape(badgeSize: showsQuantity && quantity > 1 ? badgeSize : nil),
             isEnabled: selectedQuantity == nil
         ) {
             UIMenu(children: [
+                UIAction(
+                    title: String(localized: "Edit"),
+                    subtitle: editingProblem,
+                    image: UIImage(systemName: "pencil"),
+                    attributes: editingProblem == nil ? [] : .disabled
+                ) { _ in
+                    edit()
+                },
                 UIAction(
                     title: deleteTitle,
                     image: UIImage(systemName: "trash"),
@@ -87,7 +113,7 @@ struct CollectionCardGridItem: View {
                 if let selectedQuantity {
                     selectedQuantity.wrappedValue = isSelected ? 0 : 1
                 } else {
-                    presenter.open(card, image: image)
+                    presenter.open(card.uuid, image: image)
                 }
             } label: {
                 gradedCard
@@ -98,6 +124,9 @@ struct CollectionCardGridItem: View {
             .accessibilityValue(selectionDescription)
             .accessibilityActions {
                 if selectedQuantity == nil {
+                    if editingProblem == nil {
+                        Button("Edit", action: edit)
+                    }
                     Button(deleteTitle, action: confirmDeletion)
                 }
             }
@@ -132,7 +161,7 @@ struct CollectionCardGridItem: View {
 
     private var gradedCard: some View {
         GradedCard(
-            details: stack.details(with: prices),
+            details: stack.details(with: prices, showsQuantity: showsQuantity),
             isSelected: selectedQuantity.map { $0.wrappedValue > 0 },
             onBadgeResize: { badgeSize = $0 }
         ) {
@@ -141,7 +170,11 @@ struct CollectionCardGridItem: View {
             }
         }
         // Leaves its space empty while the card is shown large.
-        .collectionCardSource(card)
+        .cardSource(card.uuid)
+    }
+
+    private func edit() {
+        navigator.sheet = .editCard(stack)
     }
 
     private func confirmDeletion() {

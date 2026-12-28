@@ -25,8 +25,8 @@ nonisolated enum ScryfallClient {
         /// The name this printing shows, which can differ from the official one: “SpongeBob
         /// SquarePants” is a printing of “Jodah, the Unifier”.
         let printedName: String
-        /// Every side that has its own image: one for most cards, two for double-faced cards.
-        let faces: [CardFace]
+        /// Pictures of the front.
+        let images: ImageURIs?
         /// Shared by every printing of the same card.
         let oracleID: UUID?
         let setCode: String
@@ -34,6 +34,13 @@ nonisolated enum ScryfallClient {
         /// Unique within a set. Usually a number, but can have letters or symbols too.
         let collectorNumber: String
         let language: CardLanguage
+        /// When this printing came out, like `2018-06-08`.
+        let releaseDate: String
+        /// The raw value of a `CardRarity`, unless Scryfall adds another one.
+        let rarityName: String
+        let manaValue: Double
+        /// The letters of the card's colors, like `WU`. Just the front's if both sides have their own.
+        let colorCodes: String
         /// The finishes this printing comes in, in the order of `CardFinish.allCases`.
         let finishes: [CardFinish]
         /// Regular, unless the printing doesn't come in that.
@@ -45,7 +52,7 @@ nonisolated enum ScryfallClient {
 
         private enum CodingKeys: String, CodingKey {
             case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
-            case promoTypes, illustrationId, imageUris, cardFaces
+            case promoTypes, imageUris, cardFaces, releasedAt, rarity, cmc, colors
         }
 
         init(from decoder: any Decoder) throws {
@@ -64,6 +71,12 @@ nonisolated enum ScryfallClient {
             setName = try container.decode(String.self, forKey: .setName)
             collectorNumber = try container.decode(String.self, forKey: .collectorNumber)
             language = CardLanguage(code: try container.decode(String.self, forKey: .lang))
+            releaseDate = try container.decode(String.self, forKey: .releasedAt)
+            rarityName = try container.decode(String.self, forKey: .rarity)
+            // Reversible cards only have a mana value on their faces.
+            manaValue = try container.decodeIfPresent(Double.self, forKey: .cmc) ?? sides.first?.cmc ?? 0
+            colorCodes = (try container.decodeIfPresent([String].self, forKey: .colors)
+                ?? sides.first?.colors ?? []).joined()
             let finishNames = try container.decode([String].self, forKey: .finishes)
             finishes = CardFinish.allCases.filter { finishNames.contains($0.rawValue) }
             foilTreatment = FoilTreatment(
@@ -74,29 +87,9 @@ nonisolated enum ScryfallClient {
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
                 ?? sides.first?.oracleId
 
-            if let images = try container.decodeIfPresent(ImageURIs.self, forKey: .imageUris) {
-                let illustrationID = try container.decodeIfPresent(UUID.self, forKey: .illustrationId)
-                faces = [
-                    CardFace(
-                        id: "\(id)-0",
-                        name: printedName,
-                        illustrationID: illustrationID,
-                        images: images
-                    )
-                ]
-            } else {
-                // Cards with two physical sides have an image per face instead of a shared one.
-                faces = sides.enumerated().compactMap { index, side in
-                    side.imageUris.map {
-                        CardFace(
-                            id: "\(id)-\(index)",
-                            name: side.printedName,
-                            illustrationID: side.illustrationId,
-                            images: $0
-                        )
-                    }
-                }
-            }
+            // Cards with two physical sides have an image per side instead of a shared one.
+            images = try container.decodeIfPresent(ImageURIs.self, forKey: .imageUris)
+                ?? sides.lazy.compactMap(\.imageUris).first
         }
 
         /// What this printing's version of a finish is called.
@@ -127,19 +120,12 @@ nonisolated enum ScryfallClient {
             let name: String
             let flavorName: String?
             let oracleId: UUID?
-            let illustrationId: UUID?
             let imageUris: ImageURIs?
+            let cmc: Double?
+            let colors: [String]?
 
             var printedName: String { flavorName ?? name }
         }
-    }
-
-    struct CardFace: Identifiable, Sendable {
-        let id: String
-        let name: String
-        /// Shared by every printing that uses the same artwork.
-        let illustrationID: UUID?
-        let images: ImageURIs
     }
 
     struct ImageURIs: Decodable, Sendable {
@@ -184,15 +170,11 @@ nonisolated enum ScryfallClient {
         )
     }
 
-    /// The first page of a card's printings, newest first, with one printing per distinct artwork.
-    static func artVariants(oracleID: UUID) async throws -> CardPage {
-        try await printings(oracleID: oracleID, unique: "art")
-    }
-
     /// All of a card's printings, newest first.
     @concurrent
     static func allPrintings(oracleID: UUID) async throws -> [CardResult] {
-        var page = try await printings(oracleID: oracleID, unique: "prints")
+        let query = "oracleid:\(oracleID.uuidString.lowercased())"
+        var page = try await page(at: searchURL(query: query, order: "released", unique: "prints"))
         var cards = page.data
         // Basic lands have enough printings to need several pages.
         while let nextPage = page.nextPage {
@@ -255,11 +237,6 @@ nonisolated enum ScryfallClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["identifiers": identifiers])
         return try await page(for: request).data
-    }
-
-    private static func printings(oracleID: UUID, unique: String) async throws -> CardPage {
-        let query = "oracleid:\(oracleID.uuidString.lowercased())"
-        return try await page(at: searchURL(query: query, order: "released", unique: unique))
     }
 
     @concurrent

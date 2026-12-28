@@ -77,7 +77,7 @@ struct CollectionNodeRow: View {
         }
         .swipeActions(edge: .trailing) {
             // Doesn't have the destructive role, because the row would disappear before the user confirms.
-            Button("Delete", systemImage: "trash") {
+            Button("Remove", systemImage: "trash") {
                 deletion = CollectionDeletion(of: CollectionItems(nodes: [node]))
                 isConfirmingDeletion = true
             }
@@ -107,11 +107,11 @@ struct CollectionNodeRow: View {
             HStack(spacing: 10) {
                 ForEach(CollectionKind.allCases, id: \.self) { kind in
                     if let count = children[kind]?.count {
-                        self.count(count, of: kind.name, systemImage: kind.systemImage)
+                        self.count(count, of: kind.name, image: Image(systemName: kind.systemImage))
                     }
                 }
                 if cardCount > 0 {
-                    count(cardCount, of: "Cards", systemImage: "rectangle.portrait")
+                    count(cardCount, of: "Cards", image: Image(.card))
                 }
             }
         }
@@ -120,10 +120,10 @@ struct CollectionNodeRow: View {
     private func count(
         _ count: Int,
         of name: LocalizedStringResource,
-        systemImage: String
+        image: Image
     ) -> some View {
         HStack(spacing: 3) {
-            Image(systemName: systemImage)
+            image
                 .imageScale(.small)
             Text(count, format: .number)
                 .monospacedDigit()

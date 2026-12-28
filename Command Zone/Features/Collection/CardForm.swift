@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The card being added to the collection, and how to add it.
+/// The card being added to the collection or edited, and how to keep it.
 struct CardDraft {
     /// The chosen printing. Changing it resets the finish and language to the new one's defaults.
     var card: ScryfallClient.CardResult? {
@@ -13,13 +13,15 @@ struct CardDraft {
     var finish = CardFinish.regular
     var language = CardLanguage.english
     var quantity = 1
-    /// Where to add it, or `nil` for the top level of the collection.
+    /// Where to keep it, or `nil` for the top level of the collection.
     var destination: CollectionNode?
 }
 
-/// A form for adding a card. Choosing the card replaces the form with a search, which shows a grid of
+/// A form for adding a card or editing one. Choosing the card replaces the form with a search, which shows a grid of
 /// matching cards, then the tapped card's printings if several share its name.
-struct AddCardForm: View {
+struct CardForm: View {
+    static let maxQuantity = 99
+
     /// Where a card is sliding to.
     private enum Destination {
         case form
@@ -32,14 +34,14 @@ struct AddCardForm: View {
     @Binding var draft: CardDraft
     /// Has to start as `true` if there's no card yet.
     @Binding var isSearching: Bool
+    var maxQuantity = Self.maxQuantity
 
     @State private var search = CardSearch()
     @State private var searchText = ""
     /// The search result whose printings are being shown, and where it was tapped.
     @State private var searchedCard: TappedCard?
-    /// The chosen card, while it's shown large.
-    @State private var enlargedCard: TappedCard?
-    @State private var isChosenCardHidden = false
+    /// Shows the chosen card large.
+    @State private var cardPresenter = CardPresenter()
     /// The chosen card as it looks in the form.
     @State private var formCard: TappedCard?
     /// The latest card to slide between the search and the form.
@@ -47,6 +49,7 @@ struct AddCardForm: View {
     /// Where `slidingCard` is going, or `nil` once it's there. The search and the form are both on screen
     /// until then.
     @State private var destination: Destination?
+    @State private var isChoosingDestination = false
     @FocusState private var isSearchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,18 +59,11 @@ struct AddCardForm: View {
                 crossfading(
                     fields
                         .safeAreaBar(edge: .top, spacing: 8) {
-                            chosenCardNames
+                            chosenCardName
                         }
                         .glassPickerHost()
-                        .cardDetail(
-                            $enlargedCard,
-                            isSourceHidden: $isChosenCardHidden,
-                            variants: .printings,
-                            finish: draft.finish,
-                            language: draft.language,
-                            quantity: draft.quantity
-                        ) { printing in
-                            draft.card = printing
+                        .cardCarousel(cardPresenter) {
+                            chosenCarouselItems
                         },
                     isShown: !isSearching
                 )
@@ -144,17 +140,12 @@ struct AddCardForm: View {
         .transition(.identity)
     }
 
-    /// The chosen card's names. Tapping them starts a search.
-    private var chosenCardNames: some View {
+    /// The chosen card's name. Tapping it starts a search.
+    private var chosenCardName: some View {
         Button(action: beginSearch) {
-            VStack(alignment: .leading, spacing: 0) {
+            Group {
                 if let card = draft.card {
                     Text(card.printedName)
-                    if card.printedName != card.name {
-                        Text(card.name)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 } else {
                     Text("Search card name")
                         .foregroundStyle(.secondary)
@@ -230,9 +221,9 @@ struct AddCardForm: View {
             search: search,
             query: CardSearch.Query(text: searchText),
             hiddenCardID: searchedCard?.id ?? (destination == .search ? slidingCard?.id : nil)
-        ) { card, frame, image in
+        ) { tappedCard, _ in
             isSearchFocused = false
-            searchedCard = TappedCard(card: card, frame: frame, image: image)
+            searchedCard = tappedCard
         } onMove: { card, frame in
             if card.id == slidingCard?.id {
                 slideCard(to: frame, in: .search)
@@ -248,7 +239,7 @@ struct AddCardForm: View {
     private var fields: some View {
         Form {
             Section {
-                destinationLink
+                destinationButton
             } header: {
                 // Rows would clip the card and the glass buttons to the section's rounded corners.
                 VStack(spacing: 20) {
@@ -280,7 +271,7 @@ struct AddCardForm: View {
             .frame(maxWidth: .infinity, minHeight: FormRowStyle.height)
             .background(FormRowStyle.background, in: .rect(cornerRadius: FormRowStyle.cornerRadius))
             .accessibilityElement(children: .combine)
-            GlassStepper(title: "Quantity", value: $draft.quantity, range: 1...99)
+            GlassStepper(title: "Quantity", value: $draft.quantity, range: 1...maxQuantity)
         }
         .font(.body)
         // Section headers dim the primary style.
@@ -312,15 +303,10 @@ struct AddCardForm: View {
             card: card,
             finish: draft.finish,
             language: draft.language,
-            quantity: draft.quantity,
-            isEnlarged: isChosenCardHidden,
             placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil
-        ) { frame, image in
-            withTransaction(\.disablesAnimations, true) {
-                enlargedCard = TappedCard(card: card, frame: frame, image: image)
-            }
+        ) { _, image in
+            cardPresenter.open(card.id, image: image)
         } onMove: { frame in
-            enlargedCard?.frame = frame
             formCard = TappedCard(
                 card: card,
                 frame: frame,
@@ -337,11 +323,38 @@ struct AddCardForm: View {
         .opacity(destination == nil ? 1 : 0)
     }
 
-    private var destinationLink: some View {
-        NavigationLink(value: DestinationPage(node: nil)) {
-            DestinationLabel(node: draft.destination)
-                .accessibilityLabel("Destination")
-                .accessibilityValue(DestinationLabel.name(of: draft.destination))
+    /// Just the chosen card, so there's nothing to swipe to.
+    private var chosenCarouselItems: [CardCarouselItem] {
+        guard let card = draft.card else { return [] }
+        return [
+            CardCarouselItem(
+                card,
+                finish: draft.finish,
+                language: draft.language
+            )
+        ]
+    }
+
+    private var destinationButton: some View {
+        Button {
+            isChoosingDestination = true
+        } label: {
+            HStack {
+                DestinationLabel(node: draft.destination)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Destination")
+        .accessibilityValue(DestinationLabel.name(of: draft.destination))
+        .sheet(isPresented: $isChoosingDestination) {
+            DestinationForm("Destination", destination: draft.destination) { destination in
+                draft.destination = destination
+            }
         }
     }
 }

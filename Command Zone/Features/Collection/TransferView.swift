@@ -8,89 +8,27 @@ struct TransferView: View {
     let source: CollectionNode?
     let onTransfer: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    /// The same as `source` until the user chooses another place.
-    @State private var destination: CollectionNode?
 
     init(items: CollectionItems, from source: CollectionNode?, onTransfer: @escaping () -> Void) {
         self.items = items
         self.source = source
         self.onTransfer = onTransfer
-        _destination = State(initialValue: source)
     }
-
-    private var hasDestination: Bool { destination != source }
 
     var body: some View {
-        NavigationStack {
-            picker(for: DestinationPage(node: nil))
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) {
-                            dismiss()
-                        }
-                    }
-                }
-                .navigationDestination(for: DestinationPage.self, destination: picker)
-        }
-        .safeAreaBar(edge: .bottom) {
-            route
-        }
-        .softToolbars()
-    }
-
-    private func picker(for page: DestinationPage) -> some View {
-        DestinationPicker(
-            page: page,
-            selection: destination,
-            title: "Transfer \(items.count) \(items.noun.localizedCapitalized)",
+        DestinationForm(
+            "Transfer \(items.noun.localizedCapitalized)",
+            origin: DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)"),
+            source: DestinationForm.Place(node: source),
             // A node can't go inside itself.
             excludedNodes: items.nodes
-        ) { node in
+        ) { destination in
             withAnimation {
-                destination = node
+                items.move(to: destination, in: modelContext)
+                onTransfer()
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(role: .confirm, action: transfer)
-                    .disabled(!hasDestination)
-            }
-        }
-    }
-
-    /// Where the items are, and where they're going. The page with the chosen place might not be open.
-    private var route: some View {
-        HStack(spacing: 12) {
-            DestinationLabel(node: source)
-            Image(systemName: "arrow.right")
-                .imageScale(.small)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("to")
-            if hasDestination {
-                DestinationLabel(node: destination)
-            } else {
-                Text("Choose a Place")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 20)
-        .frame(minHeight: 48)
-        .glassBackground(in: .capsule, isInteractive: false)
-        .padding(.horizontal)
-        .padding(.bottom, 8)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func transfer() {
-        guard hasDestination else { return }
-        withAnimation {
-            items.move(to: destination, in: modelContext)
-            onTransfer()
-        }
-        dismiss()
     }
 }
 

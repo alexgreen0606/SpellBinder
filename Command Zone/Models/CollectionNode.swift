@@ -14,6 +14,10 @@ final class CollectionNode: TreeNode {
     var name: String = ""
     var kindName: String = CollectionKind.box.rawValue
     var colorName: String = NodeColor.label.rawValue
+    /// The raw value of `cardSorting`, or `nil` if it was never changed.
+    var cardSortingName: String?
+    /// The raw value of `cardGrouping`, or `nil` if it was never changed.
+    var cardGroupingName: String?
     var parent: CollectionNode?
     @Relationship(deleteRule: .cascade, inverse: \CollectionNode.parent)
     var children: [CollectionNode]? = []
@@ -24,6 +28,18 @@ final class CollectionNode: TreeNode {
         self.name = name
         kindName = kind.rawValue
         colorName = color.rawValue
+    }
+
+    /// The order of the cards directly inside.
+    var cardSorting: CardSorting {
+        get { cardSortingName.flatMap(CardSorting.init(rawValue:)) ?? CardSorting() }
+        set { cardSortingName = newValue.rawValue }
+    }
+
+    /// How the cards directly inside are split into sections.
+    var cardGrouping: CardGrouping {
+        get { cardGroupingName.flatMap(CardGrouping.init(rawValue:)) ?? .ungrouped }
+        set { cardGroupingName = newValue.rawValue }
     }
 
     /// Matches the nodes directly inside `parent`, or at the top level if it's `nil`.

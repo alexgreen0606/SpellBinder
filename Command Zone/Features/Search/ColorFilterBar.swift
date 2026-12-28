@@ -21,7 +21,7 @@ struct ColorFilterBar: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(color.name)
+                .accessibilityLabel(Text(color.name))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -30,7 +30,7 @@ struct ColorFilterBar: View {
     }
 }
 
-private extension ManaColor {
+extension ManaColor {
     var symbol: ImageResource {
         switch self {
         case .white: .manaWhite
@@ -38,16 +38,6 @@ private extension ManaColor {
         case .black: .manaBlack
         case .red: .manaRed
         case .green: .manaGreen
-        }
-    }
-
-    var name: LocalizedStringKey {
-        switch self {
-        case .white: "White"
-        case .blue: "Blue"
-        case .black: "Black"
-        case .red: "Red"
-        case .green: "Green"
         }
     }
 }

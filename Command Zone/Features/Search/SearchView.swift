@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct SearchView: View {
@@ -9,8 +10,9 @@ struct SearchView: View {
     @State private var searchText = ""
     @State private var selectedColors = Set(ManaColor.allCases)
     @State private var search = CardSearch()
-    @State private var tappedCard: TappedCard?
-    @State private var isTappedCardHidden = false
+    @State private var cardPresenter = CardPresenter()
+    /// The results that the large card is in. They stay the same if the search changes behind it.
+    @State private var openPages: CardPages?
     @FocusState private var isSearchFocused: Bool
 
     private var query: CardSearch.Query {
@@ -41,15 +43,26 @@ struct SearchView: View {
                     }
                 }
         }
-        .cardDetail($tappedCard, isSourceHidden: $isTappedCardHidden) { variant in
-            search.showVariant(variant)
+        // Captures the pages, because the large card would only see the first ones otherwise.
+        .cardCarousel(cardPresenter) { [openPages] in
+            (openPages?.cards ?? []).map { CardCarouselItem($0) }
+        } onShow: { [openPages] cardID in
+            // Loads more results before the user swipes to the last one.
+            if let openPages, openPages.cards.suffix(10).contains(where: { $0.id == cardID }) {
+                Task { await openPages.loadMore() }
+            }
+        } footer: { [openPages] in
+            if let openPages, openPages.didFailToLoadMore {
+                VStack(spacing: 12) {
+                    Text("Couldn’t load more cards.")
+                    Button("Try Again") {
+                        Task { await openPages.loadMore() }
+                    }
+                }
+                .padding()
+                .foregroundStyle(.white)
+            }
         }
-    }
-
-    /// The card that the grid shows where the tapped one was, which changes when the user swipes to
-    /// another variant.
-    private var tappedCardID: UUID? {
-        tappedCard.map { search.shownVariant(of: $0.card).id }
     }
 
     private var categoryPicker: some View {
@@ -70,17 +83,11 @@ struct SearchView: View {
         case .cards:
             CardSearchResults(
                 search: search,
-                query: query,
-                enlargedCardID: isTappedCardHidden ? tappedCardID : nil
-            ) { card, frame, image in
+                query: query
+            ) { tappedCard, pages in
                 isSearchFocused = false
-                withTransaction(\.disablesAnimations, true) {
-                    tappedCard = TappedCard(card: card, frame: frame, image: image)
-                }
-            } onMove: { card, frame in
-                if tappedCardID == card.id {
-                    tappedCard?.frame = frame
-                }
+                openPages = pages
+                cardPresenter.open(tappedCard.id, image: tappedCard.image)
             }
         case .sets:
             ContentUnavailableView("Set Search Coming Soon", systemImage: "rectangle.stack")
@@ -92,4 +99,6 @@ struct SearchView: View {
 
 #Preview {
     SearchView()
+        .modelContainer(for: CollectionNode.self, inMemory: true)
+        .environment(CardPrices())
 }

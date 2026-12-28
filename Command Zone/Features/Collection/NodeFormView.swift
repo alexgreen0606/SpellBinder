@@ -13,6 +13,7 @@ struct NodeFormView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(CollectionNavigator.self) private var navigator
     @State private var name: String
     @State private var color: NodeColor
     @FocusState private var isNameFocused: Bool
@@ -113,9 +114,10 @@ struct NodeFormView: View {
 
     private func save() {
         guard !trimmedName.isEmpty else { return }
+        var addedNode: CollectionNode?
         switch action {
         case .add(let kind, let parent):
-            add(kind, to: parent)
+            addedNode = add(kind, to: parent)
         case .edit(let node):
             node.name = trimmedName
             node.colorName = color.rawValue
@@ -123,11 +125,14 @@ struct NodeFormView: View {
         // Autosaving can take a while, and the changes would be lost if the app quit before then. If this
         // fails, autosaving still tries again.
         try? modelContext.save()
+        if let addedNode {
+            navigator.reveal(addedNode)
+        }
         dismiss()
     }
 
     /// Adds a node below the existing ones.
-    private func add(_ kind: CollectionKind, to parent: CollectionNode?) {
+    private func add(_ kind: CollectionKind, to parent: CollectionNode?) -> CollectionNode {
         let siblings = try? modelContext.fetch(
             FetchDescriptor(predicate: CollectionNode.isChild(of: parent))
         )
@@ -136,10 +141,12 @@ struct NodeFormView: View {
         sortedSiblings.place(node, at: sortedSiblings.count)
         modelContext.insert(node)
         node.parent = parent
+        return node
     }
 }
 
 #Preview {
     NodeFormView(adding: .shelf, to: nil)
         .modelContainer(for: CollectionNode.self, inMemory: true)
+        .environment(CollectionNavigator())
 }

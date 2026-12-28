@@ -66,51 +66,44 @@ struct ManaBoxImport {
     }
 
     /// Adds every card to its binder in `destination`, or at the top level if it's `nil`. Makes the binders
-    /// that aren't there yet, and raises the quantity of cards that already are.
+    /// that aren't there yet.
     func add(to destination: CollectionNode?, in context: ModelContext) {
+        // Has to be the same for every card, so that they're sorted by name when they're sorted by date.
+        let date = Date.now
         let siblings = try? context.fetch(
             FetchDescriptor(predicate: CollectionNode.isChild(of: destination))
         )
         var sortedSiblings = (siblings ?? []).inManualOrder()
         for place in places {
             guard let name = place.binderName else {
-                add(place.cards, to: destination, in: context)
+                add(place.cards, to: destination, at: date, in: context)
                 continue
             }
             if let binder = Self.binder(named: name, in: destination, context: context) {
-                add(place.cards, to: binder, in: context)
+                add(place.cards, to: binder, at: date, in: context)
             } else {
                 let binder = CollectionNode(name: name, kind: .binder, color: .blue)
                 sortedSiblings.place(binder, at: sortedSiblings.count)
                 sortedSiblings.append(binder)
                 context.insert(binder)
                 binder.parent = destination
-                add(place.cards, to: binder, in: context)
+                add(place.cards, to: binder, at: date, in: context)
             }
         }
         // Autosaving can take a while. If this fails, it still tries again.
         try? context.save()
     }
 
-    /// Does the same as `CollectionCard.add`, but without a fetch for each card, which would take too long for
-    /// a whole collection.
-    private func add(_ cards: [Card], to node: CollectionNode?, in context: ModelContext) {
-        struct Key: Hashable {
-            let printingID: UUID?
-            let finish: CardFinish
-            let language: CardLanguage
-        }
-
-        let existingCards = try? context.fetch(
-            FetchDescriptor(predicate: CollectionCard.isInside(node))
-        )
-        var cardsByKey: [Key: CollectionCard] = [:]
-        for card in existingCards ?? [] {
-            cardsByKey[Key(printingID: card.printingID, finish: card.finish, language: card.language)] = card
-        }
+    /// Joins cards that are in the import more than once.
+    private func add(_ cards: [Card], to node: CollectionNode?, at date: Date, in context: ModelContext) {
+        var cardsByID: [CollectionCard.CopyID: CollectionCard] = [:]
         for card in cards {
-            let key = Key(printingID: card.printing.id, finish: card.finish, language: card.language)
-            if let match = cardsByKey[key] {
+            let id = CollectionCard.CopyID(
+                printingID: card.printing.id,
+                finish: card.finish,
+                language: card.language
+            )
+            if let match = cardsByID[id] {
                 match.quantity += card.quantity
                 continue
             }
@@ -118,11 +111,12 @@ struct ManaBoxImport {
                 card: card.printing,
                 finish: card.finish,
                 language: card.language,
-                quantity: card.quantity
+                quantity: card.quantity,
+                dateAdded: date
             )
             context.insert(newCard)
             newCard.container = node
-            cardsByKey[key] = newCard
+            cardsByID[id] = newCard
         }
     }
 }

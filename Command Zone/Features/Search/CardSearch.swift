@@ -31,8 +31,6 @@ final class CardSearch {
     }
 
     private(set) var phase = Phase.idle
-    /// The printings to show in place of the results, by oracle ID. Starts over with each new search.
-    private(set) var variants: [UUID: ScryfallClient.CardResult] = [:]
     /// The latest search asked for, which `phase` may not have caught up with yet.
     @ObservationIgnored private var query: Query?
     /// The card that the search started with.
@@ -80,17 +78,6 @@ final class CardSearch {
         await search()
     }
 
-    /// Shows a printing in place of the result for the same card.
-    func showVariant(_ variant: ScryfallClient.CardResult) {
-        guard let oracleID = variant.oracleID else { return }
-        variants[oracleID] = variant
-    }
-
-    /// The printing that's shown for a result, which is the result itself unless it was replaced.
-    func shownVariant(of card: ScryfallClient.CardResult) -> ScryfallClient.CardResult {
-        card.oracleID.flatMap { variants[$0] } ?? card
-    }
-
     /// Runs the latest search right away.
     func search() async {
         guard let query else { return }
@@ -109,9 +96,6 @@ final class CardSearch {
 
         // Ignore a response if the search has changed since.
         guard !Task.isCancelled, query == self.query else { return }
-        if case .loaded(let results) = phase, results.query == query {} else {
-            variants = [:]
-        }
         phase = newPhase
     }
 

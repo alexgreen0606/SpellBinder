@@ -9,7 +9,6 @@ struct AddCardView: View {
     @Environment(CollectionNavigator.self) private var navigator
     @State private var draft: CardDraft
     @State private var isSearching = true
-    @State private var path: [DestinationPage] = []
 
     /// Starts with `destination` as the place to add to, or the top level of the collection if it's `nil`.
     init(destination: CollectionNode?) {
@@ -22,16 +21,10 @@ struct AddCardView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            AddCardForm(draft: $draft, isSearching: $isSearching)
+        NavigationStack {
+            CardForm(draft: $draft, isSearching: $isSearching)
                 .navigationTitle("Add Card")
                 .toolbarTitleDisplayMode(.inline)
-                .navigationDestination(for: DestinationPage.self) { page in
-                    DestinationPicker(page: page, selection: draft.destination) { node in
-                        draft.destination = node
-                        path = []
-                    }
-                }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .close) {

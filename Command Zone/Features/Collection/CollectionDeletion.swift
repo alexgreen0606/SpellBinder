@@ -21,32 +21,32 @@ struct CollectionDeletion {
         let quantity = items.cardCount
 
         if let node = nodes.first, nodes.count == 1, copies.isEmpty {
-            title = String(localized: "Delete \(noun) \"\(node.name)\"?")
-            buttonTitle = String(localized: "Delete \(noun.localizedCapitalized)")
+            title = String(localized: "Remove \(noun) \"\(node.name)\"?")
+            buttonTitle = String(localized: "Remove \(noun.localizedCapitalized)")
         } else if let card = Self.onlyCard(in: copies), nodes.isEmpty {
-            let ownedQuantity = copies.reduce(0) { $0 + $1.card.quantity }
+            let ownedQuantity = Self.ownedQuantity(of: copies)
             if ownedQuantity == 1 {
-                title = String(localized: "Delete card \"\(card.printedName)\"?")
-                buttonTitle = String(localized: "Delete Card")
+                title = String(localized: "Remove card \"\(card.printedName)\"?")
+                buttonTitle = String(localized: "Remove Card")
             } else {
                 title = quantity == ownedQuantity
-                    ? String(localized: "Delete all \(quantity) copies of \"\(card.printedName)\"?")
-                    : String(localized: "Delete \(quantity) of \(ownedQuantity) copies of \"\(card.printedName)\"?")
+                    ? String(localized: "Remove all \(quantity) copies of \"\(card.printedName)\"?")
+                    : String(localized: "Remove \(quantity) of \(ownedQuantity) copies of \"\(card.printedName)\"?")
                 buttonTitle = quantity == 1
-                    ? String(localized: "Delete 1 Copy")
-                    : String(localized: "Delete \(quantity) Copies")
+                    ? String(localized: "Remove 1 Copy")
+                    : String(localized: "Remove \(quantity) Copies")
             }
         } else {
             let summary = "\(items.count.formatted()) \(noun.localizedCapitalized)"
-            title = String(localized: "Delete \(summary)?")
-            buttonTitle = String(localized: "Delete \(summary)")
+            title = String(localized: "Remove \(summary)?")
+            buttonTitle = String(localized: "Remove \(summary)")
         }
 
         let placeCount = Set(copies.map(\.card.container?.uuid)).count
         if nodes.contains(where: { Self.hasContents($0) }) {
             let contents = items.count == 1
-                ? String(localized: "Contents within this \(noun) will also be deleted.")
-                : String(localized: "Contents within these \(noun) will also be deleted.")
+                ? String(localized: "Contents within this \(noun) will also be removed.")
+                : String(localized: "Contents within these \(noun) will also be removed.")
             message = "\(contents) \(warning)"
         } else if nodes.isEmpty, placeCount > 1, Self.onlyCard(in: copies) != nil {
             message = "\(String(localized: "The copies are in \(placeCount) different places.")) \(warning)"
@@ -72,6 +72,23 @@ struct CollectionDeletion {
             $0.card.printingID == card.printingID && $0.card.finishName == card.finishName
         }
         return isOnlyCard ? card : nil
+    }
+
+    /// How many copies there are in the same places, including ones that were added at other times.
+    private static func ownedQuantity(of copies: [CollectionItems.Copies]) -> Int {
+        let cards = copies.map(\.card)
+        guard let printingID = cards.first?.printingID,
+              let printings = try? cards.first?.modelContext?.fetch(
+                  FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.printingID == printingID })
+              )
+        else {
+            return cards.reduce(0) { $0 + $1.quantity }
+        }
+        let copyIDs = Set(cards.map(\.copyID))
+        let places = Set(cards.map(\.container?.uuid))
+        return printings
+            .filter { copyIDs.contains($0.copyID) && places.contains($0.container?.uuid) }
+            .reduce(0) { $0 + $1.quantity }
     }
 
     private static func hasContents(_ node: CollectionNode) -> Bool {

@@ -11,6 +11,7 @@ struct GradedCardDetails {
     let price: Decimal?
     /// `nil` if the copies are in different languages.
     let language: CardLanguage?
+    /// Only for cards that are shown in the place where they're kept. There's no badge if it's 1.
     var quantity = 1
 }
 
@@ -19,8 +20,7 @@ extension GradedCardDetails {
     init(
         of card: ScryfallClient.CardResult,
         finish: CardFinish? = nil,
-        language: CardLanguage? = nil,
-        quantity: Int = 1
+        language: CardLanguage? = nil
     ) {
         let finish = finish ?? card.defaultFinish
         self.init(
@@ -29,8 +29,7 @@ extension GradedCardDetails {
             collectorNumber: card.collectorNumber,
             treatment: card.name(of: finish),
             price: card.prices[finish],
-            language: language ?? card.language,
-            quantity: quantity
+            language: language ?? card.language
         )
     }
 }

@@ -1,7 +1,10 @@
 import Foundation
 import SwiftData
 
-/// Copies of one printing that the user owns, all kept in the same place.
+/// Copies of one printing that the user owns, all kept in the same place and added at the same time.
+///
+/// Adding more of the same card makes another one of these, which `CollectionCardStack` shows together with
+/// the others.
 ///
 /// Has the same CloudKit limits as `CollectionNode`.
 @Model
@@ -10,6 +13,9 @@ final class CollectionCard: CardEntry {
     /// `nil` at the top level of the collection.
     var container: CollectionNode?
     var quantity: Int = 1
+    /// When it was added to the collection. Stays the same when it's moved. `nil` if that was before the app
+    /// kept track of this.
+    var dateAdded: Date?
 
     /// Scryfall's ID for the printing.
     var printingID: UUID?
@@ -28,6 +34,13 @@ final class CollectionCard: CardEntry {
     var setCode: String = ""
     var setName: String = ""
     var collectorNumber: String = ""
+    /// When the printing came out, like `2018-06-08`.
+    var releaseDate: String?
+    /// The raw value of a `CardRarity`, or one that only a newer version of the app knows.
+    var rarityName: String?
+    var manaValue: Double?
+    /// The letters of the card's colors, like `WU`. Empty if it's colorless.
+    var colorCodes: String?
     var imageURL: URL?
     /// A sharper version of the image at `imageURL`.
     var largeImageURL: URL?
@@ -38,24 +51,18 @@ final class CollectionCard: CardEntry {
         card: ScryfallClient.CardResult,
         finish: CardFinish,
         language: CardLanguage,
-        quantity: Int
+        quantity: Int,
+        dateAdded: Date = .now
     ) {
         self.quantity = quantity
-        printingID = card.id
-        oracleID = card.oracleID
-        finishName = finish.rawValue
-        languageCode = language.code
-        name = card.name
-        printedName = card.printedName
-        setCode = card.setCode
-        setName = card.setName
-        collectorNumber = card.collectorNumber
-        updateDetails(from: card)
+        self.dateAdded = dateAdded
+        setPrinting(card, finish: finish, language: language)
     }
 
     /// More copies of the same card, to keep in another place.
     private init(copying card: CollectionCard, quantity: Int) {
         self.quantity = quantity
+        dateAdded = card.dateAdded
         printingID = card.printingID
         oracleID = card.oracleID
         finishName = card.finishName
@@ -66,6 +73,10 @@ final class CollectionCard: CardEntry {
         setCode = card.setCode
         setName = card.setName
         collectorNumber = card.collectorNumber
+        releaseDate = card.releaseDate
+        rarityName = card.rarityName
+        manaValue = card.manaValue
+        colorCodes = card.colorCodes
         imageURL = card.imageURL
         largeImageURL = card.largeImageURL
         artURL = card.artURL
@@ -79,8 +90,13 @@ final class CollectionCard: CardEntry {
         return #Predicate { $0.container?.uuid == nodeID }
     }
 
-    /// Adds copies of a card to `node`, or to the top level if it's `nil`. Raises the quantity if the same
-    /// one is already there.
+    /// Matches every printing of the card with this Scryfall ID, or nothing if it's `nil`.
+    static func isPrinting(of oracleID: UUID?) -> Predicate<CollectionCard> {
+        guard let oracleID else { return .false }
+        return #Predicate { $0.oracleID == oracleID }
+    }
+
+    /// Adds copies of a card to `node`, or to the top level if it's `nil`.
     static func add(
         _ card: ScryfallClient.CardResult,
         finish: CardFinish,
@@ -95,17 +111,13 @@ final class CollectionCard: CardEntry {
             language: language,
             quantity: quantity
         )
-        if let match = newCard.match(in: node, context: context) {
-            match.quantity += quantity
-            return match
-        }
         context.insert(newCard)
         newCard.container = node
         return newCard
     }
 
-    /// Moves some of the copies to `node`, or to the top level if it's `nil`. Joins them with the same card
-    /// if it's already there.
+    /// Moves some of the copies to `node`, or to the top level if it's `nil`. Joins them with any that were
+    /// added at the same time and are already there.
     func move(_ movedQuantity: Int, to node: CollectionNode?, in context: ModelContext) {
         guard container != node else { return }
         if let match = match(in: node, context: context) {
@@ -130,26 +142,58 @@ final class CollectionCard: CardEntry {
         }
     }
 
-    /// The same card directly inside `node`, or at the top level if it's `nil`.
+    /// The same card from the same time directly inside `node`, or at the top level if it's `nil`.
     private func match(in node: CollectionNode?, context: ModelContext) -> CollectionCard? {
-        guard let printingID else { return nil }
+        guard let printingID, let copyID else { return nil }
         let printings = try? context.fetch(
             FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.printingID == printingID })
         )
         return printings?.first {
-            $0.container == node && $0.finish == finish && $0.language == language
+            $0.container == node && $0.copyID == copyID && $0.dateAdded == dateAdded
         }
     }
 
-    /// Whether it was saved by an older version of the app that didn't know about every image or the foil.
-    var isMissingDetails: Bool { largeImageURL == nil || artURL == nil || foilTreatmentName == nil }
+    /// Whether it was saved by an older version of the app that didn't know about every detail.
+    var isMissingDetails: Bool {
+        largeImageURL == nil || artURL == nil || foilTreatmentName == nil || rarityName == nil
+    }
+
+    /// Turns every copy into another printing, finish, or language.
+    func setPrinting(_ card: ScryfallClient.CardResult, finish: CardFinish, language: CardLanguage) {
+        printingID = card.id
+        oracleID = card.oracleID
+        finishName = finish.rawValue
+        languageCode = language.code
+        name = card.name
+        printedName = card.printedName
+        setCode = card.setCode
+        setName = card.setName
+        collectorNumber = card.collectorNumber
+        updateDetails(from: card)
+    }
 
     func updateDetails(from card: ScryfallClient.CardResult) {
         foilTreatmentName = card.foilTreatment?.rawValue ?? ""
-        let images = card.faces.first?.images
+        releaseDate = card.releaseDate
+        rarityName = card.rarityName
+        manaValue = card.manaValue
+        colorCodes = card.colorCodes
+        let images = card.images
         imageURL = images?.normal
         largeImageURL = images?.large
         artURL = images?.artCrop
+    }
+
+    /// The same for cards that only differ in where they are and when they were added.
+    struct CopyID: Hashable {
+        let printingID: UUID
+        let finish: CardFinish
+        let language: CardLanguage
+    }
+
+    /// `nil` if it's unknown which printing it is.
+    var copyID: CopyID? {
+        printingID.map { CopyID(printingID: $0, finish: finish, language: language) }
     }
 
     var finish: CardFinish { CardFinish(rawValue: finishName) ?? .regular }

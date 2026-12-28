@@ -38,7 +38,7 @@ struct CardVariantPicker: View {
                 hiddenCardID: hiddenCardID,
                 stack: source,
                 isStacked: true,
-                onSelect: { _, _, _ in }
+                onSelect: { _, _ in }
             )
             .scrollDisabled(true)
         case .loaded(let page):
@@ -47,8 +47,8 @@ struct CardVariantPicker: View {
                 hiddenCardID: hiddenCardID,
                 stack: source,
                 isStacked: isStacked
-            ) { variant, frame, image in
-                onSelect(TappedCard(card: variant, frame: frame, image: image))
+            ) { variant, _ in
+                onSelect(variant)
             }
             .task {
                 // Cards only slide if they're in the grid first, which takes a moment after it scrolls.

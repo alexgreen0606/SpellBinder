@@ -7,9 +7,6 @@ struct CardGridItem: View {
     var finish: CardFinish?
     /// Which language to show, or `nil` for the card's own.
     var language: CardLanguage?
-    var quantity = 1
-    /// Leaves its space empty while the card is shown large.
-    var isEnlarged = false
     /// Shown until the card's own image loads.
     var placeholder: Image?
     /// Called with the frame of the card's case in global coordinates, and its image if that has loaded.
@@ -30,13 +27,12 @@ struct CardGridItem: View {
                 details: GradedCardDetails(
                     of: card,
                     finish: finish,
-                    language: language,
-                    quantity: quantity
+                    language: language
                 )
             ) {
                 CardImageView(
                     name: card.printedName,
-                    url: card.faces.first?.images.normal,
+                    url: card.images?.normal,
                     placeholder: placeholder,
                     onLoad: { newImage in
                         image = newImage
@@ -44,9 +40,9 @@ struct CardGridItem: View {
                     }
                 )
             }
-            .opacity(isEnlarged ? 0 : 1)
         }
         .buttonStyle(.plain)
+        .cardSource(card.id)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { newFrame in

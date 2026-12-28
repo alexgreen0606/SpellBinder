@@ -9,7 +9,7 @@ struct CardImageView: View {
     var largeURL: URL?
     /// Shown until the image at `url` is ready.
     var placeholder: Image?
-    /// Called with the image once it loads.
+    /// Called with the image once it loads, and again with the sharper one if there is one.
     var onLoad: (Image) -> Void = { _ in }
 
     var body: some View {
@@ -36,6 +36,7 @@ struct CardImageView: View {
             if let largeURL {
                 AsyncImage(url: largeURL) { image in
                     image.resizable()
+                        .onAppear { onLoad(image) }
                 } placeholder: {
                     Color.clear
                 }
