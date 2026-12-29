@@ -2,32 +2,41 @@ import SwiftData
 import SwiftUI
 
 extension View {
-    /// Lets `presenter` show cards large in the place where they're kept, with buttons to edit and delete them. `items`
-    /// are what it shows of the `stacks`.
-    func collectionCardCarousel(
+    /// Lets `presenter` show any of `stacks` large in the place where they're kept, with buttons to favorite, edit,
+    /// and delete them.
+    func collectionLargeCard(
         _ presenter: CardPresenter,
-        stacks: @escaping () -> [CollectionCardStack],
-        items: @escaping () -> [CardCarouselItem]
+        library: CardLibrary,
+        stacks: @escaping () -> [CollectionCardStack]
     ) -> some View {
-        modifier(CollectionCardCarousel(presenter: presenter, stacks: stacks, items: items))
+        modifier(CollectionLargeCard(presenter: presenter, library: library, stacks: stacks))
     }
 }
 
-private struct CollectionCardCarousel: ViewModifier {
+private struct CollectionLargeCard: ViewModifier {
     let presenter: CardPresenter
+    let library: CardLibrary
     let stacks: () -> [CollectionCardStack]
-    let items: () -> [CardCarouselItem]
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(CardPrices.self) private var prices
     @Environment(CollectionNavigator.self) private var navigator
 
     func body(content: Content) -> some View {
-        content.cardCarousel(
+        content.largeCard(
             presenter,
-            actions: CardCarouselActions(
+            actions: LargeCardActions(
+                library: library,
+                isFavorite: { cardID in
+                    Binding {
+                        stack(with: cardID)?.isFavorite ?? false
+                    } set: { isFavorite in
+                        stack(with: cardID)?.setFavorite(isFavorite, in: modelContext)
+                    }
+                },
                 onEdit: { card, flight in
                     if let stack = stack(with: card.item.id) {
-                        navigator.sheet = .editCard(stack, flight: flight)
+                        navigator.edit(stack, flight: flight)
                     }
                 },
                 deletion: { cardID in
@@ -38,9 +47,10 @@ private struct CollectionCardCarousel: ViewModifier {
                         deletion.perform(in: modelContext)
                     }
                 }
-            ),
-            items: items
-        )
+            )
+        ) { cardID in
+            stack(with: cardID)?.largeCardItem(with: prices, showsQuantity: true)
+        }
     }
 
     private func stack(with id: UUID) -> CollectionCardStack? {

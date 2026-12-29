@@ -1,0 +1,5 @@
+# Build output
+dd/
+DerivedData/
+
+.DS_Store

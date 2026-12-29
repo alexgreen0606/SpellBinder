@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// A toolbar button that opens a menu for changing how the collection is shown. The menu stays open while
+/// A toolbar button that opens a menu for changing how cards are shown. The menu stays open while
 /// making changes, which only apply once it closes.
 ///
 /// A SwiftUI menu would close its submenus after every change, because it's replaced with a new one.
 struct CollectionViewMenu: UIViewRepresentable {
     @Binding var sorting: CardSorting
     @Binding var grouping: CardGrouping
+    /// What the user can sort and group by.
+    var criteria = CardSorting.Criterion.allCases
+    var groupings = CardGrouping.allCases
 
     func makeUIView(context: Context) -> CollectionViewMenuButton {
         let button = CollectionViewMenuButton()
@@ -15,6 +18,8 @@ struct CollectionViewMenu: UIViewRepresentable {
     }
 
     func updateUIView(_ button: CollectionViewMenuButton, context: Context) {
+        button.criteria = criteria
+        button.groupings = groupings
         button.options = CollectionViewOptions(sorting: sorting, grouping: grouping)
         button.onChange = { options in
             if options.sorting != sorting {
@@ -37,6 +42,8 @@ final class CollectionViewMenuButton: UIButton {
     private static let sortMenuID = UIMenu.Identifier("sort")
     private static let groupMenuID = UIMenu.Identifier("group")
 
+    fileprivate var criteria: [CardSorting.Criterion] = []
+    fileprivate var groupings: [CardGrouping] = []
     fileprivate var options = CollectionViewOptions()
     /// What's chosen in the menu, while it's open.
     private var draftOptions: CollectionViewOptions?
@@ -145,7 +152,7 @@ final class CollectionViewMenuButton: UIButton {
             ),
             section(
                 "Sort By",
-                options: CardSorting.Criterion.allCases,
+                options: criteria,
                 selection: \.sorting.criterion,
                 name: \.name
             ),
@@ -153,7 +160,7 @@ final class CollectionViewMenuButton: UIButton {
     }
 
     private var groupSections: [UIMenu] {
-        [section("Group By", options: CardGrouping.allCases, selection: \.grouping, name: \.name)]
+        [section("Group By", options: groupings, selection: \.grouping, name: \.name)]
     }
 
     /// Options that only one can be selected of.

@@ -1,7 +1,8 @@
 import Foundation
 import SwiftData
 
-/// A place that the user keeps cards, like a shelf or a box. Can hold any other place.
+/// Something that the user keeps cards in, like a shelf or a box, or a list. Can hold any other node of
+/// the same library.
 ///
 /// CloudKit needs every property to be optional or have a default value. Once its schema is in
 /// production, properties can be added but not renamed or removed.
@@ -10,6 +11,8 @@ final class CollectionNode: TreeNode {
     typealias Kind = CollectionKind
 
     var uuid: UUID = UUID()
+    /// The raw value of `library`. Set `place` instead.
+    private(set) var libraryName: String = CardLibrary.collection.rawValue
     var sortIndex: Double = 0
     var name: String = ""
     var kindName: String = CollectionKind.box.rawValue
@@ -30,6 +33,17 @@ final class CollectionNode: TreeNode {
         colorName = color.rawValue
     }
 
+    var library: CardLibrary { CardLibrary(rawValue: libraryName) ?? .collection }
+
+    /// Where the node itself is. Insert it into a context before changing this.
+    var place: CardPlace {
+        get { CardPlace(parent, in: library) }
+        set {
+            libraryName = newValue.library.rawValue
+            parent = newValue.node
+        }
+    }
+
     /// The order of the cards directly inside.
     var cardSorting: CardSorting {
         get { cardSortingName.flatMap(CardSorting.init(rawValue:)) ?? CardSorting() }
@@ -42,36 +56,40 @@ final class CollectionNode: TreeNode {
         set { cardGroupingName = newValue.rawValue }
     }
 
-    /// Matches the nodes directly inside `parent`, or at the top level if it's `nil`.
+    /// Matches the nodes directly at `place`.
     ///
     /// Can't be shared through `TreeNode`: in release builds, SwiftData crashes on predicates that use a
     /// protocol's properties.
-    static func isChild(of parent: CollectionNode?) -> Predicate<CollectionNode> {
-        guard let parentID = parent?.uuid else {
-            return #Predicate { $0.parent == nil }
+    static func isDirectly(at place: CardPlace) -> Predicate<CollectionNode> {
+        guard let parentID = place.node?.uuid else {
+            let libraryName = place.library.rawValue
+            return #Predicate { $0.parent == nil && $0.libraryName == libraryName }
         }
         return #Predicate { $0.parent?.uuid == parentID }
     }
 }
 
+/// Each library only has some of these.
 nonisolated enum CollectionKind: String, NodeKind {
-    case location, shelf, binder, box
+    case group, shelf, binder, box, list
 
     var name: LocalizedStringResource {
         switch self {
-        case .location: "Location"
+        case .group: "Group"
         case .shelf: "Shelf"
         case .binder: "Binder"
         case .box: "Box"
+        case .list: "List"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .location: "mappin.and.ellipse"
+        case .group: "square.grid.2x2"
         case .shelf: "books.vertical"
         case .binder: "book.closed"
         case .box: "archivebox"
+        case .list: "rectangle.grid.3x2"
         }
     }
 }

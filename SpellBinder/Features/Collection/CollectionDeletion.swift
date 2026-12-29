@@ -49,7 +49,7 @@ struct CollectionDeletion {
             }
         }
 
-        let placeCount = Set(copies.map(\.card.container?.uuid)).count
+        let placeCount = Set(copies.map(\.card.place)).count
         if nodes.contains(where: { Self.hasContents($0) }) {
             let contents = items.count == 1
                 ? String(localized: "Contents within this \(noun) will also be deleted.")
@@ -92,9 +92,9 @@ struct CollectionDeletion {
             return cards.reduce(0) { $0 + $1.quantity }
         }
         let copyIDs = Set(cards.map(\.copyID))
-        let places = Set(cards.map(\.container?.uuid))
+        let places = Set(cards.map(\.place))
         return printings
-            .filter { copyIDs.contains($0.copyID) && places.contains($0.container?.uuid) }
+            .filter { copyIDs.contains($0.copyID) && places.contains($0.place) }
             .reduce(0) { $0 + $1.quantity }
     }
 

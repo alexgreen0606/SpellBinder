@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// A card in the collection, and any other copies of it that are shown together with it.
+/// A card in the collection or the lists, and any other copies of it that are shown together with it.
 struct CollectionCardStack: Identifiable {
     let card: CollectionCard
     /// Includes `card`.
@@ -41,17 +41,54 @@ struct CollectionCardStack: Identifiable {
         return groups.map { CollectionCardStack(copies: $0) }
     }
 
+    /// Puts copies of the same card together if they're also in the same place. Sorted by the names of the places.
+    static func stacksByPlace(of cards: [CollectionCard]) -> [CollectionCardStack] {
+        Dictionary(grouping: cards, by: \.place)
+            .values
+            .flatMap { stacks(of: $0) }
+            .sorted { first, second in
+                let names = [first, second].map { $0.card.place.name }
+                let order = names[0].localizedStandardCompare(names[1])
+                // Keeps the ones in places with the same name in the same order.
+                return order == .orderedSame
+                    ? first.id.uuidString < second.id.uuidString
+                    : order == .orderedAscending
+            }
+    }
+
+    /// The copies with `copyID` in each place of a library.
+    static func stacks(
+        matching copyID: CollectionCard.CopyID,
+        in library: CardLibrary,
+        among cards: [CollectionCard]
+    ) -> [CollectionCardStack] {
+        stacksByPlace(of: cards.filter { $0.copyID == copyID && $0.library == library })
+    }
+
     var id: UUID { card.uuid }
 
     var quantity: Int { copies.reduce(0) { $0 + $1.quantity } }
 
-    var isInOnePlace: Bool { copies.allSatisfy { $0.container == card.container } }
-
     var isInOneLanguage: Bool { copies.allSatisfy { $0.language == card.language } }
+
+    /// Whether any of the copies is a favorite, so that adding more of them doesn't change this.
+    var isFavorite: Bool { copies.contains(where: \.isFavorite) }
 
     /// Every copy.
     var items: CollectionItems {
         CollectionItems(copies: copies.map { CollectionItems.Copies(card: $0, quantity: $0.quantity) })
+    }
+
+    /// Every copy of the card in the same place, including ones that are shown separately, like when they're sorted by when
+    /// they were added.
+    var withAllCopiesInPlace: CollectionCardStack {
+        guard let copyID = card.copyID,
+              let printings = try? card.modelContext?.fetch(
+                  FetchDescriptor(predicate: CollectionCard.isPrinting(withID: copyID.printingID))
+              )
+        else { return self }
+        let copies = printings.filter { $0.copyID == copyID && $0.place == card.place }
+        return copies.isEmpty ? self : CollectionCardStack(copies: copies)
     }
 
     /// How many copies to take of each card to get `quantity` in total, starting with the first ones.
@@ -65,27 +102,60 @@ struct CollectionCardStack: Identifiable {
         return quantities
     }
 
+    /// Changes how many copies there are in total, and returns the cards that are left. They keep the date that they were
+    /// added. Only the ones that were added last become more or fewer.
+    @discardableResult
+    func setQuantity(_ newQuantity: Int, in context: ModelContext) -> [CollectionCard] {
+        let addedQuantity = newQuantity - quantity
+        let removedQuantities = quantities(upTo: max(-addedQuantity, 0))
+        copies.first?.quantity += max(addedQuantity, 0)
+        return copies.filter { copy in
+            let removedQuantity = removedQuantities[copy.id] ?? 0
+            guard removedQuantity < copy.quantity else {
+                context.delete(copy)
+                return false
+            }
+            copy.quantity -= removedQuantity
+            return true
+        }
+    }
+
+    /// Makes every copy a favorite, or none of them.
+    func setFavorite(_ isFavorite: Bool, in context: ModelContext) {
+        for copy in copies {
+            copy.isFavorite = isFavorite
+        }
+        // Autosaving can take a while. If this fails, it still tries again.
+        try? context.save()
+    }
+
     /// The quantity should only show in the place where the copies are kept.
     func details(with prices: CardPrices, showsQuantity: Bool = false) -> GradedCardDetails {
         GradedCardDetails(
             setCode: card.setCode,
             setName: card.setName,
             collectorNumber: card.collectorNumber,
-            treatment: card.finish.name(with: card.foilTreatment),
-            price: prices.price(of: card),
+            caseFinish: card.finish,
+            prices: [
+                GradedCardDetails.FinishPrice(
+                    finish: card.finish == .regular ? nil : card.finish.name(with: card.foilTreatment),
+                    price: prices.price(of: card)
+                ),
+            ],
             language: isInOneLanguage ? card.language : nil,
             quantity: showsQuantity ? quantity : 1
         )
     }
 
-    func carouselItem(with prices: CardPrices, showsQuantity: Bool = false) -> CardCarouselItem {
-        CardCarouselItem(
+    func largeCardItem(with prices: CardPrices, showsQuantity: Bool = false) -> LargeCardItem {
+        LargeCardItem(
             id: id,
             name: card.printedName,
             url: card.imageURL,
             largeURL: card.largeImageURL,
             back: card.back,
             details: details(with: prices, showsQuantity: showsQuantity),
+            variantDetails: GradedCardDetails(variantOf: card, prices: prices.prices(ofVariant: card)),
             summary: CardSummary(of: card)
         )
     }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The card being added to the collection or edited, and how to keep it.
+/// The card being added or edited, and how to keep it.
 struct CardDraft {
     /// The chosen printing. Changing it resets the finish and language to the new one's defaults.
     var card: ScryfallClient.CardResult? {
@@ -13,8 +13,18 @@ struct CardDraft {
     var finish = CardFinish.regular
     var language = CardLanguage.english
     var quantity = 1
-    /// Where to keep it, or `nil` for the top level of the collection.
-    var destination: CollectionNode?
+    /// Where to keep it.
+    var destination: CardPlace
+
+    /// What copies of the card have in common with the ones that are already somewhere. `nil` if there's no card yet.
+    var copyID: CollectionCard.CopyID? {
+        card.map { CollectionCard.CopyID(printingID: $0.id, finish: finish, language: language) }
+    }
+
+    /// The card as it looks in the form. `nil` if there's none yet.
+    var item: LargeCardItem? {
+        card.map { LargeCardItem($0, finish: finish, language: language) }
+    }
 }
 
 /// A form for adding a card or editing one. Choosing the card replaces the form with a search, which shows a grid of
@@ -35,19 +45,32 @@ struct CardForm: View {
     /// Has to start as `true` if there's no card yet.
     @Binding var isSearching: Bool
     let maxQuantity: Int
+    /// The printing that's about to be chosen, once everything about it has loaded. Shows it in the chosen card's place until
+    /// then.
+    let loadingItem: LargeCardItem?
     /// Brings the card that the form starts with to its place, either in the form or among its variants.
     let flight: CardFlight?
+    /// The new quantities of matching copies in the destination's library, for the ones that the user changed. The form doesn't show
+    /// those copies if it's `nil`.
+    let changedQuantities: Binding<[CollectionCardStack.ID: Int]>?
+    /// Whether the form is done and about to close. Keeps a card that was just added from appearing among the matching
+    /// copies.
+    let isClosing: Bool
+    /// Shows the chosen card large. Its details shouldn't be able to add it, because the form is already for that.
+    let cardPresenter: CardPresenter
+    /// Called with the image of the chosen card's front once it loads.
+    let onImageLoad: (ScryfallClient.CardResult, Image) -> Void
 
     @State private var search: CardSearch
     @State private var searchText: String
     /// The search result whose printings are being shown, and where it was tapped.
     @State private var searchedCard: TappedCard?
-    /// Shows the chosen card large.
-    @State private var cardPresenter = CardPresenter()
     /// The chosen card as it looks in the form.
     @State private var formCard: TappedCard?
     /// The latest card to slide between the search and the form.
     @State private var slidingCard: TappedCard?
+    /// Search results don't have one.
+    @State private var slidingCardHasCase = true
     /// Where `slidingCard` is going, or `nil` once it's there. The search and the form are both on screen
     /// until then.
     @State private var destination: Destination?
@@ -60,13 +83,23 @@ struct CardForm: View {
         draft: Binding<CardDraft>,
         isSearching: Binding<Bool>,
         maxQuantity: Int = Self.maxQuantity,
+        loadingItem: LargeCardItem? = nil,
         startingCard: TappedCard? = nil,
-        flight: CardFlight? = nil
+        flight: CardFlight? = nil,
+        changedQuantities: Binding<[CollectionCardStack.ID: Int]>? = nil,
+        isClosing: Bool = false,
+        cardPresenter: CardPresenter,
+        onImageLoad: @escaping (ScryfallClient.CardResult, Image) -> Void = { _, _ in }
     ) {
         _draft = draft
         _isSearching = isSearching
         self.maxQuantity = maxQuantity
+        self.loadingItem = loadingItem
         self.flight = flight
+        self.changedQuantities = changedQuantities
+        self.isClosing = isClosing
+        self.cardPresenter = cardPresenter
+        self.onImageLoad = onImageLoad
         _search = State(initialValue: startingCard.map { CardSearch(startingWith: $0.card) } ?? CardSearch())
         _searchText = State(initialValue: startingCard?.card.printedName ?? "")
         _searchedCard = State(initialValue: startingCard)
@@ -81,8 +114,8 @@ struct CardForm: View {
                             chosenCardName
                         }
                         .glassPickerHost()
-                        .cardCarousel(cardPresenter) {
-                            chosenCarouselItems
+                        .largeCard(cardPresenter) { _ in
+                            draft.item
                         },
                     isShown: !isSearching
                 )
@@ -92,9 +125,13 @@ struct CardForm: View {
             }
         }
         .overlay {
-            if destination != nil, let slidingCard {
-                copy(of: slidingCard)
+            if destination != nil, let slidingCard, let label = slidingCard.label {
+                copy(of: slidingCard, label: label)
             }
+        }
+        .onChange(of: isClosing) {
+            // The card has to be in its place to fly out of the form.
+            destination = nil
         }
     }
 
@@ -147,23 +184,30 @@ struct CardForm: View {
     }
 
     /// A copy of a card on its way between the search and the form.
-    private func copy(of tappedCard: TappedCard) -> some View {
+    private func copy(of tappedCard: TappedCard, label: GradedCardDetails) -> some View {
         GeometryReader { geometry in
             let origin = geometry.frame(in: .global).origin
-            CardGridItem(
-                card: tappedCard.card,
-                placeholder: tappedCard.image,
-                onSelect: { _, _ in },
-                onMove: { _ in }
-            )
-            .frame(width: tappedCard.frame.width, height: tappedCard.frame.height)
-            // Without this, an image that loads on the way jumps to where the card is going.
-            .geometryGroup()
-            .offset(x: tappedCard.frame.minX - origin.x, y: tappedCard.frame.minY - origin.y)
+            MovingCard(
+                details: label,
+                isInCase: slidingCardHasCase,
+                frame: tappedCard.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+            ) {
+                CardSidesView(
+                    name: tappedCard.card.printedName,
+                    url: tappedCard.card.images?.normal,
+                    back: tappedCard.card.back,
+                    placeholder: tappedCard.image
+                )
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .transition(.identity)
+    }
+
+    /// The label of a copy with the chosen finish and language.
+    private func label(of card: ScryfallClient.CardResult) -> GradedCardDetails {
+        GradedCardDetails(copyOf: card, finish: draft.finish, language: draft.language)
     }
 
     /// The chosen card's name. Tapping it starts a search.
@@ -172,6 +216,8 @@ struct CardForm: View {
             Group {
                 if let card = draft.card {
                     Text(card.printedName)
+                } else if let loadingItem {
+                    Text(loadingItem.name)
                 } else {
                     Text("Search card names...")
                         .foregroundStyle(.secondary)
@@ -197,6 +243,8 @@ struct CardForm: View {
             searchText = card.printedName
             if !reduceMotion, let formCard, formCard.id == card.id {
                 slidingCard = formCard
+                slidingCard?.label = label(of: card)
+                slidingCardHasCase = true
                 destination = .search
             }
         } else {
@@ -216,6 +264,7 @@ struct CardForm: View {
     private func choose(_ tappedCard: TappedCard) {
         draft.card = tappedCard.card
         slidingCard = tappedCard
+        slidingCardHasCase = true
         guard !reduceMotion else {
             endSearch()
             return
@@ -229,8 +278,13 @@ struct CardForm: View {
     /// Slides `slidingCard` to its place, if that's where it's going.
     private func slideCard(to frame: CGRect, in place: Destination) {
         guard destination == place else { return }
+        let frame = place == .form ? frame : MovingCard<CardSidesView>.frame(around: frame)
         withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
             slidingCard?.frame = frame
+            slidingCardHasCase = place == .form
+            if place == .form, let card = slidingCard?.card {
+                slidingCard?.label = label(of: card)
+            }
         } completion: {
             // The card's place may have moved in the meantime, and the card with it.
             guard destination == place, slidingCard?.frame == frame else { return }
@@ -247,7 +301,7 @@ struct CardForm: View {
             search: search,
             query: CardSearch.Query(text: searchText),
             hiddenCardID: searchedCard?.id ?? (destination == .search ? slidingCard?.id : nil)
-        ) { tappedCard, _ in
+        ) { tappedCard in
             isSearchFocused = false
             searchedCard = tappedCard
         } onMove: { card, frame in
@@ -270,46 +324,45 @@ struct CardForm: View {
                 // Rows would clip the card and the glass buttons to the section's rounded corners.
                 VStack(spacing: 20) {
                     if let card = draft.card {
-                        VStack(alignment: .leading, spacing: 8) {
-                            chosenCard(card)
+                        cardRow {
+                            chosenCardItem(card)
+                        } options: {
+                            CardPrintingOptions(card: card, finish: $draft.finish, language: $draft.language)
+                        }
+                    } else if let loadingItem {
+                        cardRow {
+                            loadingCardItem(loadingItem)
+                        } options: {
+                            CardPrintingOptionsPlaceholder()
                         }
                     }
-                    quantityField
+                    QuantityField(title: "Quantity", quantity: $draft.quantity, range: 1...maxQuantity) {
+                        Text("Quantity")
+                    }
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0))
+            }
+            if let changedQuantities, let copyID = draft.copyID {
+                MatchingCopiesSection(
+                    copyID: copyID,
+                    library: draft.destination.library,
+                    changedQuantities: changedQuantities,
+                    isFrozen: isClosing
+                )
             }
         }
         .formStyle(.grouped)
     }
 
-    /// The quantity in a row of its own, next to the buttons that change it.
-    private var quantityField: some View {
-        HStack(spacing: 12) {
-            LabeledContent("Quantity") {
-                Text(draft.quantity, format: .number)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    // Rolls the digits up or down to the new number.
-                    .contentTransition(.numericText(value: Double(draft.quantity)))
-                    .animation(reduceMotion ? nil : .snappy, value: draft.quantity)
-            }
-            .padding(.horizontal, FormRowStyle.inset)
-            .frame(maxWidth: .infinity, minHeight: FormRowStyle.height)
-            .background(FormRowStyle.background, in: .rect(cornerRadius: FormRowStyle.cornerRadius))
-            .accessibilityElement(children: .combine)
-            GlassStepper(title: "Quantity", value: $draft.quantity, range: 1...maxQuantity)
-        }
-        .font(.body)
-        // Section headers dim the primary style.
-        .foregroundStyle(Color.primary)
-    }
-
     /// The card next to the options for its printing.
-    private func chosenCard(_ card: ScryfallClient.CardResult) -> some View {
+    private func cardRow(
+        @ViewBuilder card: () -> some View,
+        @ViewBuilder options: () -> some View
+    ) -> some View {
         Grid(horizontalSpacing: CardGrid.spacing, verticalSpacing: 0) {
             GridRow(alignment: .top) {
-                chosenCardItem(card)
-                CardPrintingOptions(card: card, finish: $draft.finish, language: $draft.language)
+                card()
+                options()
                     .padding(.leading, 8)
                     .gridCellColumns(CardGrid.columns.count - 1)
             }
@@ -327,9 +380,8 @@ struct CardForm: View {
     private func chosenCardItem(_ card: ScryfallClient.CardResult) -> some View {
         CardGridItem(
             card: card,
-            finish: draft.finish,
-            language: draft.language,
-            placeholder: card.id == slidingCard?.id ? slidingCard?.image : nil
+            label: label(of: card),
+            placeholder: placeholder(for: card)
         ) { _, image in
             cardPresenter.open(card.id, image: image)
         } onMove: { frame in
@@ -344,22 +396,32 @@ struct CardForm: View {
             if card.id == formCard?.id {
                 formCard?.image = image
             }
+            onImageLoad(card, image)
         }
         // Forgets the previous card's image.
         .id(card.id)
         .opacity(destination == nil && flight?.isFlying != true ? 1 : 0)
     }
 
-    /// Just the chosen card, so there's nothing to swipe to.
-    private var chosenCarouselItems: [CardCarouselItem] {
-        guard let card = draft.card else { return [] }
-        return [
-            CardCarouselItem(
-                card,
-                finish: draft.finish,
-                language: draft.language
-            )
-        ]
+    /// The chosen card's image, if it has already loaded somewhere else.
+    private func placeholder(for card: ScryfallClient.CardResult) -> Image? {
+        if card.id == slidingCard?.id {
+            return slidingCard?.image
+        }
+        return card.id == loadingItem?.summary.printingID ? flight?.image : nil
+    }
+
+    /// Looks the same as `chosenCardItem` will.
+    private func loadingCardItem(_ item: LargeCardItem) -> some View {
+        GradedCard(details: item.details) {
+            CardSidesView(name: item.name, url: item.url, back: item.back, placeholder: flight?.image, isInSlot: true)
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            flight?.land(at: frame)
+        }
+        .opacity(flight?.isFlying == true ? 0 : 1)
     }
 
     private var destinationButton: some View {
@@ -367,7 +429,7 @@ struct CardForm: View {
             isChoosingDestination = true
         } label: {
             HStack {
-                DestinationLabel(node: draft.destination)
+                DestinationLabel(place: draft.destination)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
@@ -377,9 +439,15 @@ struct CardForm: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Destination")
-        .accessibilityValue(DestinationLabel.name(of: draft.destination))
+        .accessibilityValue(draft.destination.name)
         .sheet(isPresented: $isChoosingDestination) {
-            DestinationForm("Destination", destination: draft.destination) { destination in
+            DestinationForm(
+                "Destination",
+                origin: draft.card.map { card in
+                    .card(card, image: card.id == formCard?.id ? formCard?.image : nil)
+                },
+                destination: draft.destination
+            ) { destination in
                 draft.destination = destination
             }
         }

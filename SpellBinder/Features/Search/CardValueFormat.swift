@@ -1,6 +1,6 @@
 import Foundation
 
-/// Shows what a card is worth in as little space as possible: $0.35, $5, $132, or $1.25K.
+/// Shows what a card, or everything in a node, is worth in as little space as possible: $0.35, $5, $132, or $1.25K.
 nonisolated struct CardValueFormat: FormatStyle {
     var locale = Locale.autoupdatingCurrent
 

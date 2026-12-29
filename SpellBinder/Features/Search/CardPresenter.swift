@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// Shows a card large, over the whole screen, with the cards around it to swipe to. Its details, or a sheet to add
-/// it to the collection, can take the place of that.
+/// Shows a card large, over the whole screen, or its details in a sheet. The details, or a sheet to edit the card, can also
+/// take the place of the large card.
 @Observable
 final class CardPresenter {
     struct Presentation: Identifiable {
         let id = UUID()
-        /// The card to start with.
         let cardID: UUID
-        /// That card's image, if it has loaded.
+        /// The card's image, if it has loaded.
         let image: Image?
     }
 
@@ -19,8 +18,16 @@ final class CardPresenter {
         let frame: CGRect
     }
 
+    /// A card on its way to its `cardSource` from somewhere else.
+    private struct Arrival {
+        let cardID: UUID
+        let flight: CardFlight
+    }
+
     /// Whether the large card has a button for its details.
     let showsDetailsButton: Bool
+    /// Whether the details have a button to add the card to something.
+    fileprivate let allowsAdding: Bool
     fileprivate(set) var presentation: Presentation?
     fileprivate var details: ExpandedCard?
     /// Opens the sheet that takes the large card's place, as soon as that's gone.
@@ -28,19 +35,28 @@ final class CardPresenter {
     /// The sheet can't open over it instead. SwiftUI sometimes makes a full-screen cover again when a sheet opens
     /// over it, which closes the sheet.
     @ObservationIgnored private var openReplacement: (() -> Void)?
-    /// Whether everything around the large card fades out, because `flight` is taking over.
+    /// Whether the buttons around the large card fade out, because `flight` is taking over.
     fileprivate private(set) var isHandingOver = false
-    /// Takes the large card to its place in that sheet.
+    /// Whether the backdrop is behind the large card, and not behind its copy in `flight`.
+    fileprivate private(set) var hasBackdrop = true
+    /// Takes the card to its place in a sheet.
     fileprivate let flight = CardFlight()
     /// The card that's hidden, so it looks like the large one is the same card.
     fileprivate var hiddenCardID: UUID?
+    /// The latest one. Its place stays empty until it's there.
+    private var arrival: Arrival?
     /// Where the cards are, by card ID. Not observed, because they're only needed when zooming.
-    @ObservationIgnored fileprivate var sources: [UUID: Source] = [:]
+    @ObservationIgnored private var sources: [UUID: Source] = [:]
+    /// The scene that the cards are in.
+    @ObservationIgnored fileprivate weak var windowScene: UIWindowScene?
+    @ObservationIgnored fileprivate var flippedCards: FlippedCards?
 
-    init(showsDetailsButton: Bool = true) {
+    init(showsDetailsButton: Bool = true, allowsAdding: Bool = true) {
         self.showsDetailsButton = showsDetailsButton
+        self.allowsAdding = allowsAdding
     }
 
+    /// Shows the card large.
     func open(_ cardID: UUID, image: Image?) {
         // The large card animates itself.
         withTransaction(\.disablesAnimations, true) {
@@ -48,33 +64,95 @@ final class CardPresenter {
         }
     }
 
-    /// Where a card's case is on the presenting screen, in global coordinates. `nil` if it's unknown.
-    ///
-    /// Grids only have views for the cards near the screen. Any other one is in the same column as some of those, but
-    /// past the edge of `screen`.
-    fileprivate func sourceFrame(of cardID: UUID, in items: [CardCarouselItem], screen: CGRect) -> CGRect? {
-        if let source = sources[cardID] {
-            return source.frame
+    /// Opens a card's details without showing it large first. `label` is what its `cardSource` says if that's a
+    /// `GradedCard`, or `nil` if it's just the card itself.
+    func openDetails(of item: LargeCardItem, image: Image?, label: GradedCardDetails?) {
+        fly(item, image: image, label: label) { [weak self] card, _ in
+            self?.details = card
         }
-        guard let index = items.firstIndex(where: { $0.id == cardID }), let column = items[index].column else {
-            return nil
-        }
-        let visibleCards = items.enumerated().compactMap { index, item in
-            sources[item.id].map { (index: index, column: item.column, frame: $0.frame) }
-        }
-        // The nearest one in the same column, or in any if there's none.
-        let neighbor = visibleCards.min { first, second in
-            let isInColumn = (first.column == column, second.column == column)
-            guard isInColumn.0 == isInColumn.1 else { return isInColumn.0 }
-            return abs(first.index - index) < abs(second.index - index)
-        }
-        guard let neighbor else { return nil }
+    }
 
-        // Leaves enough space for the shadow.
-        let margin: CGFloat = 20
-        var frame = neighbor.frame
-        frame.origin.y = index < neighbor.index ? screen.minY - frame.height - margin : screen.maxY + margin
-        return frame
+    /// Moves a card from its `cardSource` into the sheet that `open` opens. The sheet has to tell the flight where to land, and
+    /// the card has to stand for its variant there.
+    ///
+    /// Only opens the sheet if the user prefers less motion or the card isn't on screen.
+    func fly(
+        _ item: LargeCardItem,
+        image: Image?,
+        label: GradedCardDetails?,
+        open: @escaping LargeCardActions.Opener
+    ) {
+        // It was tapped twice.
+        guard !flight.isFlying else { return }
+        let frame = sources[item.id]?.frame
+        let card = ExpandedCard(
+            item: item,
+            image: image,
+            isFlipped: flippedCards?.contains(item.back) ?? false,
+            backImage: flippedCards?.image(of: item.back),
+            frame: frame ?? .zero,
+            scene: windowScene
+        )
+        guard frame != nil, windowScene != nil, !UIAccessibility.isReduceMotionEnabled else {
+            open(card, flight)
+            return
+        }
+
+        flight.start(card, from: .grid(label: label))
+        Task {
+            try? await Task.sleep(for: .seconds(CardFlight.gridHandoverDuration))
+            hiddenCardID = item.id
+            open(card, flight)
+            await showHiddenCardBehindSheet()
+        }
+    }
+
+    /// Brings the card in a flight from somewhere else to its `cardSource`, where its label is `label`. Use `waitForSource`
+    /// first.
+    func receive(_ flight: CardFlight, for cardID: UUID, label: GradedCardDetails) {
+        guard let frame = sources[cardID]?.frame else {
+            flight.end()
+            return
+        }
+        arrival = Arrival(cardID: cardID, flight: flight)
+        flight.land(at: frame, label: label)
+    }
+
+    /// Waits until a card's `cardSource` is in its place, like after scrolling to it. Returns whether it's there.
+    func waitForSource(of cardID: UUID) async -> Bool {
+        var lastFrame: CGRect?
+        // Gives up after a while, in case it never appears.
+        for _ in 0..<15 where !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+            let frame = sources[cardID]?.frame
+            if frame != nil, frame == lastFrame { return true }
+            lastFrame = frame
+        }
+        return lastFrame != nil
+    }
+
+    fileprivate func isHidden(_ cardID: UUID) -> Bool {
+        if hiddenCardID == cardID { return true }
+        guard let arrival, arrival.cardID == cardID else { return false }
+        return arrival.flight.isFlying
+    }
+
+    /// Where a card's `cardSource` is in global coordinates, if it's there.
+    func sourceFrame(of cardID: UUID) -> CGRect? { sources[cardID]?.frame }
+
+    fileprivate func addSource(_ source: Source, for cardID: UUID) {
+        sources[cardID] = source
+        if let arrival, arrival.cardID == cardID {
+            // Its place moved while the card is on its way.
+            arrival.flight.land(at: source.frame)
+        }
+    }
+
+    /// Does nothing if the card already has a new view, like if it moved to another row.
+    fileprivate func removeSource(withViewID viewID: UUID, for cardID: UUID) {
+        if sources[cardID]?.viewID == viewID {
+            sources[cardID] = nil
+        }
     }
 
     fileprivate func close() {
@@ -85,7 +163,9 @@ final class CardPresenter {
 
     /// Replaces the large card with its details.
     fileprivate func openDetails(of card: ExpandedCard, reduceMotion: Bool) {
-        replace(card, reduceMotion: reduceMotion) { [weak self] in
+        var card = card
+        card.landsAsVariant = true
+        replace(card, reduceMotion: reduceMotion) { [weak self, card] in
             self?.details = card
         }
     }
@@ -105,7 +185,12 @@ final class CardPresenter {
             isHandingOver = true
         }
         Task {
-            try? await Task.sleep(for: .seconds(CardFlight.handoverDuration + 0.02))
+            try? await Task.sleep(for: .seconds(CardFlight.handoverDuration))
+            // Both at once and without fading, or the screen would get lighter or darker for a moment.
+            flight.takeOverBackdrop()
+            hasBackdrop = false
+            // The two are in different windows, which don't always update in the same frame.
+            try? await Task.sleep(for: .milliseconds(30))
             close()
             await showHiddenCardBehindSheet()
         }
@@ -126,138 +211,117 @@ final class CardPresenter {
 
     fileprivate func didClose() {
         isHandingOver = false
+        hasBackdrop = true
         openReplacement?()
         openReplacement = nil
     }
 }
 
 extension View {
-    /// Lets `presenter` show any of `items` large. Their views have to use `cardSource`.
+    /// Lets `presenter` show cards large. Their views have to use `cardSource`.
     ///
-    /// Calls `onShow` with every card that the user swipes to, starting with the one that opened. `footer`
-    /// goes after the last card.
-    ///
-    /// The large card has a button for each of the `actions`.
-    func cardCarousel(
+    /// The large card has a button for each of the `actions`. `item` finds a card by its ID, and returns `nil` if it's
+    /// gone.
+    func largeCard(
         _ presenter: CardPresenter,
-        actions: CardCarouselActions = CardCarouselActions(),
-        items: @escaping () -> [CardCarouselItem],
-        onShow: @escaping (UUID) -> Void = { _ in },
-        @ViewBuilder footer: @escaping () -> some View = { EmptyView() }
+        actions: LargeCardActions = LargeCardActions(),
+        item: @escaping (UUID) -> LargeCardItem?
     ) -> some View {
-        modifier(
-            CardCarouselPresentation(
-                presenter: presenter,
-                items: items,
-                onShow: onShow,
-                actions: actions,
-                footer: footer
-            )
-        )
+        modifier(LargeCardPresentation(presenter: presenter, actions: actions, item: item))
     }
 
-    /// Marks the `GradedCard` that a card zooms out of and back into. Does nothing outside of `cardCarousel`.
+    /// Lets `presenter` open the details of cards. Their views have to use `cardSource`. Already part of `largeCard`.
+    func cardDetails(_ presenter: CardPresenter) -> some View {
+        modifier(CardDetailsPresentation(presenter: presenter))
+    }
+
+    /// Marks the view that a card zooms or flies out of. Has to be a `GradedCard` for `largeCard`. Does nothing outside of
+    /// that and `cardDetails`.
     func cardSource(_ cardID: UUID) -> some View {
         modifier(CardSource(cardID: cardID))
     }
 }
 
-private struct CardCarouselPresentation<Footer: View>: ViewModifier {
+private struct LargeCardPresentation: ViewModifier {
     @Bindable var presenter: CardPresenter
-    let items: () -> [CardCarouselItem]
-    let onShow: (UUID) -> Void
-    let actions: CardCarouselActions
-    @ViewBuilder let footer: () -> Footer
+    let actions: LargeCardActions
+    let item: (UUID) -> LargeCardItem?
+
+    func body(content: Content) -> some View {
+        content
+            // Unlike an overlay, a clear cover also sits above the tab bar.
+            .fullScreenCover(item: $presenter.presentation, onDismiss: presenter.didClose) { presentation in
+                PresentedLargeCard(
+                    presenter: presenter,
+                    presentation: presentation,
+                    actions: actions,
+                    item: item
+                )
+                .presentationBackground(.clear)
+            }
+            .cardDetails(presenter)
+    }
+}
+
+private struct CardDetailsPresentation: ViewModifier {
+    @Bindable var presenter: CardPresenter
+
+    @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
 
     func body(content: Content) -> some View {
         content
             .environment(presenter)
-            // Unlike an overlay, a clear cover also sits above the tab bar.
-            .fullScreenCover(item: $presenter.presentation, onDismiss: presenter.didClose) { presentation in
-                PresentedCardCarousel(
-                    presenter: presenter,
-                    presentation: presentation,
-                    items: items,
-                    onShow: onShow,
-                    actions: actions,
-                    footer: footer
-                )
-                .presentationBackground(.clear)
+            .onWindowSceneChange { scene in
+                presenter.windowScene = scene
+                presenter.flippedCards = flippedCards
             }
             .sheet(item: $presenter.details, onDismiss: presenter.flight.end) { details in
-                CardDetailsView(item: details.item, image: details.image, flight: presenter.flight)
+                CardDetailsView(
+                    item: details.item,
+                    image: details.image,
+                    flight: presenter.flight,
+                    allowsAdding: presenter.allowsAdding
+                )
             }
     }
 }
 
-private struct PresentedCardCarousel<Footer: View>: View {
+private struct PresentedLargeCard: View {
     let presenter: CardPresenter
     let presentation: CardPresenter.Presentation
-    let items: () -> [CardCarouselItem]
-    let onShow: (UUID) -> Void
-    let actions: CardCarouselActions
-    @ViewBuilder let footer: () -> Footer
+    let actions: LargeCardActions
+    let item: (UUID) -> LargeCardItem?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var currentID: UUID?
-    /// The whole screen in global coordinates, including the parts behind the bars.
-    @State private var screen = CGRect.zero
-
-    init(
-        presenter: CardPresenter,
-        presentation: CardPresenter.Presentation,
-        items: @escaping () -> [CardCarouselItem],
-        onShow: @escaping (UUID) -> Void,
-        actions: CardCarouselActions,
-        @ViewBuilder footer: @escaping () -> Footer
-    ) {
-        self.presenter = presenter
-        self.presentation = presentation
-        self.items = items
-        self.onShow = onShow
-        self.actions = actions
-        self.footer = footer
-        _currentID = State(initialValue: presentation.cardID)
-    }
 
     var body: some View {
-        let items = items()
-        CardCarousel(
-            items: items,
-            currentID: $currentID,
-            image: presentation.image,
-            isHandingOver: presenter.isHandingOver,
-            onOpenDetails: presenter.showsDetailsButton ? {
-                presenter.openDetails(of: $0, reduceMotion: reduceMotion)
-            } : nil,
-            actions: actions,
-            onReplace: { card, open in
-                presenter.replace(card, reduceMotion: reduceMotion) {
-                    open(card, presenter.flight)
-                }
-            },
-            // Can be off screen.
-            sourceFrame: { presenter.sourceFrame(of: $0, in: items, screen: screen) },
-            onHideSource: { presenter.hiddenCardID = $0 },
-            onClose: presenter.close,
-            footer: footer
-        )
-        .onGeometryChange(for: CGRect.self) { geometry in
-            let frame = geometry.frame(in: .global)
-            let insets = geometry.safeAreaInsets
-            return CGRect(
-                x: frame.minX - insets.leading,
-                y: frame.minY - insets.top,
-                width: frame.width + insets.leading + insets.trailing,
-                height: frame.height + insets.top + insets.bottom
+        let cardID = presentation.cardID
+        if let item = item(cardID) {
+            LargeCard(
+                item: item,
+                image: presentation.image,
+                isHandingOver: presenter.isHandingOver,
+                hasBackdrop: presenter.hasBackdrop,
+                onOpenDetails: presenter.showsDetailsButton ? {
+                    presenter.openDetails(of: $0, reduceMotion: reduceMotion)
+                } : nil,
+                actions: actions,
+                onReplace: { card, open in
+                    presenter.replace(card, reduceMotion: reduceMotion) {
+                        open(card, presenter.flight)
+                    }
+                },
+                sourceFrame: { presenter.sourceFrame(of: cardID) },
+                onHideSource: { presenter.hiddenCardID = $0 ? cardID : nil },
+                onClose: presenter.close
             )
-        } action: { frame in
-            screen = frame
-        }
-        .onChange(of: currentID, initial: true) {
-            if let currentID {
-                onShow(currentID)
-            }
+        } else {
+            // It was deleted in the meantime, like on another device.
+            Color.clear
+                .onAppear {
+                    presenter.hiddenCardID = nil
+                    presenter.close()
+                }
         }
     }
 }
@@ -277,7 +341,7 @@ private struct CardSource: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(presenter?.hiddenCardID == cardID ? 0 : 1)
+            .opacity(presenter?.isHidden(cardID) == true ? 0 : 1)
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { newFrame in
@@ -287,15 +351,12 @@ private struct CardSource: ViewModifier {
             // Coming back to a screen doesn't change the frame, so that wouldn't report it again.
             .onAppear(perform: register)
             .onDisappear {
-                // The card may already have a new view, like if it moved to another row.
-                if presenter?.sources[cardID]?.viewID == viewID {
-                    presenter?.sources[cardID] = nil
-                }
+                presenter?.removeSource(withViewID: viewID, for: cardID)
             }
     }
 
     private func register() {
         guard let frame = storage.frame else { return }
-        presenter?.sources[cardID] = CardPresenter.Source(viewID: viewID, frame: frame)
+        presenter?.addSource(CardPresenter.Source(viewID: viewID, frame: frame), for: cardID)
     }
 }

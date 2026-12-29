@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// Takes up the same space as `CardPrintingOptions` while the printing loads.
+struct CardPrintingOptionsPlaceholder: View {
+    var body: some View {
+        ProgressView()
+            // Two rows with a divider between them.
+            .frame(maxWidth: .infinity, minHeight: 2 * FormRowStyle.height)
+            .background(FormRowStyle.background, in: .rect(cornerRadius: FormRowStyle.cornerRadius))
+    }
+}
+
 /// The finish and language of a printing. Each is only a choice if the printing comes in several.
 ///
 /// Looks like a section of a grouped form, but can go where a real one can't, like next to a card.

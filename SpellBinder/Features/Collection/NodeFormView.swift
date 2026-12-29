@@ -4,8 +4,7 @@ import SwiftUI
 /// A sheet for creating a place to keep cards, like a shelf or a box, or changing the name and color of one.
 struct NodeFormView: View {
     private enum Action {
-        /// The parent is `nil` for the top level of the collection.
-        case add(CollectionKind, parent: CollectionNode?)
+        case add(CollectionKind, place: CardPlace)
         case edit(CollectionNode)
     }
 
@@ -18,8 +17,8 @@ struct NodeFormView: View {
     @State private var color: NodeColor
     @FocusState private var isNameFocused: Bool
 
-    init(adding kind: CollectionKind, to parent: CollectionNode?) {
-        action = .add(kind, parent: parent)
+    init(adding kind: CollectionKind, to place: CardPlace) {
+        action = .add(kind, place: place)
         _name = State(initialValue: "")
         _color = State(initialValue: .blue)
     }
@@ -116,8 +115,8 @@ struct NodeFormView: View {
         guard !trimmedName.isEmpty else { return }
         var addedNode: CollectionNode?
         switch action {
-        case .add(let kind, let parent):
-            addedNode = add(kind, to: parent)
+        case .add(let kind, let place):
+            addedNode = add(kind, to: place)
         case .edit(let node):
             node.name = trimmedName
             node.colorName = color.rawValue
@@ -132,21 +131,21 @@ struct NodeFormView: View {
     }
 
     /// Adds a node below the existing ones.
-    private func add(_ kind: CollectionKind, to parent: CollectionNode?) -> CollectionNode {
+    private func add(_ kind: CollectionKind, to place: CardPlace) -> CollectionNode {
         let siblings = try? modelContext.fetch(
-            FetchDescriptor(predicate: CollectionNode.isChild(of: parent))
+            FetchDescriptor(predicate: CollectionNode.isDirectly(at: place))
         )
         let sortedSiblings = (siblings ?? []).inManualOrder()
         let node = CollectionNode(name: trimmedName, kind: kind, color: color)
         sortedSiblings.place(node, at: sortedSiblings.count)
         modelContext.insert(node)
-        node.parent = parent
+        node.place = place
         return node
     }
 }
 
 #Preview {
-    NodeFormView(adding: .shelf, to: nil)
+    NodeFormView(adding: .shelf, to: CardPlace(topLevelOf: .collection))
         .modelContainer(for: CollectionNode.self, inMemory: true)
         .environment(CollectionNavigator())
 }

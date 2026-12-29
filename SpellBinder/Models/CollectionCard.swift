@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Copies of one printing that the user owns, all kept in the same place and added at the same time.
+/// Copies of one printing in the collection or the lists, all kept in the same place and added at the same time.
 ///
 /// Adding more of the same card makes another one of these, which `CollectionCardStack` shows together with
 /// the others.
@@ -10,12 +10,16 @@ import SwiftData
 @Model
 final class CollectionCard: CardEntry {
     var uuid: UUID = UUID()
-    /// `nil` at the top level of the collection.
+    /// The raw value of `library`. Set `place` instead.
+    private(set) var libraryName: String = CardLibrary.collection.rawValue
+    /// `nil` at the top level. Set `place` instead.
     var container: CollectionNode?
     var quantity: Int = 1
-    /// When it was added to the collection. Stays the same when it's moved. `nil` if that was before the app
+    /// When it was added. Stays the same when it's moved. `nil` if that was before the app
     /// kept track of this.
     var dateAdded: Date?
+    /// Whether it's among the favorites at the top of the collection, or the grails at the top of the lists.
+    var isFavorite: Bool = false
 
     /// Scryfall's ID for the printing.
     var printingID: UUID?
@@ -68,6 +72,7 @@ final class CollectionCard: CardEntry {
     private init(copying card: CollectionCard, quantity: Int) {
         self.quantity = quantity
         dateAdded = card.dateAdded
+        isFavorite = card.isFavorite
         printingID = card.printingID
         oracleID = card.oracleID
         finishName = card.finishName
@@ -90,55 +95,92 @@ final class CollectionCard: CardEntry {
         largeBackImageURL = card.largeBackImageURL
     }
 
-    /// Matches the cards directly inside `node`, or at the top level if it's `nil`.
-    static func isInside(_ node: CollectionNode?) -> Predicate<CollectionCard> {
-        guard let nodeID = node?.uuid else {
-            return #Predicate { $0.container == nil }
+    var library: CardLibrary { CardLibrary(rawValue: libraryName) ?? .collection }
+
+    /// Where the card is kept. Insert it into a context before changing this.
+    var place: CardPlace {
+        get { CardPlace(container, in: library) }
+        set {
+            libraryName = newValue.library.rawValue
+            container = newValue.node
+        }
+    }
+
+    /// Matches the cards directly at `place`.
+    static func isDirectly(at place: CardPlace) -> Predicate<CollectionCard> {
+        guard let nodeID = place.node?.uuid else {
+            let libraryName = place.library.rawValue
+            return #Predicate { $0.container == nil && $0.libraryName == libraryName }
         }
         return #Predicate { $0.container?.uuid == nodeID }
     }
 
-    /// Matches every printing of the card with this Scryfall ID, or nothing if it's `nil`.
-    static func isPrinting(of oracleID: UUID?) -> Predicate<CollectionCard> {
-        guard let oracleID else { return .false }
-        return #Predicate { $0.oracleID == oracleID }
+    /// Matches every card in a library, no matter where in it.
+    static func isAnywhere(in library: CardLibrary) -> Predicate<CollectionCard> {
+        let libraryName = library.rawValue
+        return #Predicate { $0.libraryName == libraryName }
     }
 
-    /// Adds copies of a card to `node`, or to the top level if it's `nil`.
+    /// Matches every printing in a library of the card with this Scryfall ID, or nothing if it's `nil`.
+    static func isPrinting(of oracleID: UUID?, in library: CardLibrary) -> Predicate<CollectionCard> {
+        guard let oracleID else { return .false }
+        let libraryName = library.rawValue
+        return #Predicate { $0.oracleID == oracleID && $0.libraryName == libraryName }
+    }
+
+    /// Matches the copies of the printing with this Scryfall ID, in any finish, language, and library.
+    static func isPrinting(withID printingID: UUID) -> Predicate<CollectionCard> {
+        #Predicate { $0.printingID == printingID }
+    }
+
+    /// Adds copies of a card to `place`.
+    @discardableResult
     static func add(
         _ card: ScryfallClient.CardResult,
         finish: CardFinish,
         language: CardLanguage,
         quantity: Int,
-        to node: CollectionNode?,
+        dateAdded: Date = .now,
+        to place: CardPlace,
         in context: ModelContext
     ) -> CollectionCard {
         let newCard = CollectionCard(
             card: card,
             finish: finish,
             language: language,
-            quantity: quantity
+            quantity: quantity,
+            dateAdded: dateAdded
         )
         context.insert(newCard)
-        newCard.container = node
+        newCard.place = place
         return newCard
     }
 
-    /// Moves some of the copies to `node`, or to the top level if it's `nil`. Joins them with any that were
-    /// added at the same time and are already there.
-    func move(_ movedQuantity: Int, to node: CollectionNode?, in context: ModelContext) {
-        guard container != node else { return }
-        if let match = match(in: node, context: context) {
+    /// Moves some of the copies to `newPlace`. Joins them with any that were added at the same time and are already
+    /// there. Returns the card that has them now.
+    @discardableResult
+    func move(_ movedQuantity: Int, to newPlace: CardPlace, in context: ModelContext) -> CollectionCard {
+        guard place != newPlace else { return self }
+        // A favorite in the collection isn't a grail in the lists, or the other way around.
+        let staysFavorite = isFavorite && newPlace.library == library
+        let movedCard: CollectionCard
+        if let match = match(at: newPlace, context: context) {
             match.quantity += movedQuantity
+            match.isFavorite = match.isFavorite || staysFavorite
+            movedCard = match
         } else if movedQuantity < quantity {
             let newCard = CollectionCard(copying: self, quantity: movedQuantity)
             context.insert(newCard)
-            newCard.container = node
+            newCard.isFavorite = staysFavorite
+            newCard.place = newPlace
+            movedCard = newCard
         } else {
-            container = node
-            return
+            isFavorite = staysFavorite
+            place = newPlace
+            return self
         }
         remove(movedQuantity, in: context)
+        return movedCard
     }
 
     /// Deletes some of the copies, or the card if there are none left.
@@ -150,14 +192,14 @@ final class CollectionCard: CardEntry {
         }
     }
 
-    /// The same card from the same time directly inside `node`, or at the top level if it's `nil`.
-    private func match(in node: CollectionNode?, context: ModelContext) -> CollectionCard? {
+    /// The same card from the same time directly at `place`.
+    private func match(at place: CardPlace, context: ModelContext) -> CollectionCard? {
         guard let printingID, let copyID else { return nil }
         let printings = try? context.fetch(
             FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.printingID == printingID })
         )
         return printings?.first {
-            $0.container == node && $0.copyID == copyID && $0.dateAdded == dateAdded
+            $0.place == place && $0.copyID == copyID && $0.dateAdded == dateAdded
         }
     }
 

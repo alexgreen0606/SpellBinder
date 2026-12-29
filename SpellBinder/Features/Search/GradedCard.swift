@@ -1,41 +1,45 @@
 import SwiftUI
 
-/// A card inside a glass case with a label above it, like a professionally graded one. The label has the
-/// card's set, treatment, value, and language unless it's English. If there are several copies, a badge
-/// hangs over the corner.
+/// A card inside a case with a label above it, like a professionally graded one. The label has the card's set, and a
+/// copy's language unless it's English. Below that is what a copy is worth, or a variant in each of its finishes. If there
+/// are several copies, a badge hangs over the corner.
 ///
-/// While the card can be selected, the case is taller to fit a toggle at the top.
+/// The case only looks like glass. There can be many of these on screen, and real glass makes them scroll slowly. Only
+/// `LargeGradedCard` has that.
+///
+/// While the card can be selected, there's a mark in its corner. The badge has the opposite one.
 struct GradedCard<Card: View>: View {
     let details: GradedCardDetails
     /// `nil` while the card can't be selected.
     var isSelected: Bool?
+    /// Whether something else on top of the card already shows that it's selected.
+    var hidesSelectionMark = false
     /// Called with the size of the badge whenever it changes, for `BadgedGradedCardShape`.
     var onBadgeResize: (CGSize) -> Void = { _ in }
-    /// Has to have the proportions of `CardShape`.
+    /// Has to have the proportions of `CardShape`. Leave an `EmptyCardSlot` wherever there's no image.
     @ViewBuilder let card: Card
 
     var body: some View {
         VStack(spacing: GradedCardMetrics.padding) {
-            if let isSelected {
-                SelectionToggle(isSelected: isSelected)
-                    .transition(.opacity)
-            }
             GradedCardLabel(details: details)
                 .padding(.horizontal, GradedCardMetrics.labelInset)
                 // Any larger, and the label wouldn't fit above the card.
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             card
-                .background {
-                    EmptyCardSlot()
+                .overlay(alignment: .bottomLeading) {
+                    if let isSelected, !hidesSelectionMark {
+                        CardSelectionMark(isSelected: isSelected)
+                            .padding(6)
+                            .transition(.opacity)
+                    }
                 }
                 .accessibilitySortPriority(1)
         }
         .padding(GradedCardMetrics.padding)
-        // The same color as a list's selected rows.
-        .glassEffect(
-            .regular.tint(isSelected == true ? Color(uiColor: .systemGray4) : nil),
-            in: GradedCardShape()
-        )
+        .foilTint(details.caseFinish)
+        .background {
+            GradedCardCase(isSelected: isSelected == true)
+        }
         .overlay(alignment: .bottomTrailing) {
             if details.quantity > 1 {
                 QuantityBadge(quantity: details.quantity)
@@ -55,9 +59,63 @@ nonisolated enum GradedCardMetrics {
     static let padding: CGFloat = 6
     /// The extra space on both sides of the label.
     static let labelInset: CGFloat = 2
-    static let labelHeight: CGFloat = 23
+    /// The height of a label with that many prices, one below the other.
+    static func labelHeight(lineCount: Int) -> CGFloat {
+        labelHeight + CGFloat(lineCount - 1) * priceLineHeight
+    }
+
+    fileprivate static let labelHeight: CGFloat = 24
+    fileprivate static let priceLineHeight: CGFloat = 11
     /// How far the badge hangs over the corner.
     static let badgeOverhang: CGFloat = 6
+
+    static func caseHeight(forWidth width: CGFloat, labelHeight: CGFloat) -> CGFloat {
+        max(0, width - 2 * padding) / CardShape.aspectRatio + labelHeight + 3 * padding
+    }
+}
+
+/// The height of a small `GradedCardLabel`, which grows with the size of the user's text.
+///
+/// Stops growing where the label does, so that views around the label get the same height as the label itself.
+struct GradedCardLabelHeight: DynamicProperty {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func callAsFunction(lineCount: Int) -> CGFloat {
+        scaled(GradedCardMetrics.labelHeight) + CGFloat(lineCount - 1) * scaled(GradedCardMetrics.priceLineHeight)
+    }
+
+    private func scaled(_ height: CGFloat) -> CGFloat {
+        // The default size, which is quicker without the metrics.
+        guard dynamicTypeSize != .large else { return height }
+        let category = UIContentSizeCategory(min(dynamicTypeSize, .xxLarge))
+        return UIFontMetrics(forTextStyle: .caption2).scaledValue(
+            for: height,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
+        )
+    }
+}
+
+/// Stands in for glass, with light on its edge.
+private struct GradedCardCase: View {
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack {
+            GradedCardShape()
+                // The same color as a list's selected rows.
+                .fill(isSelected ? Color(uiColor: .systemGray4) : Color(.cardCase))
+            GradedCardShape()
+                .stroke(
+                    LinearGradient(
+                        colors: [.primary.opacity(0.24), .primary.opacity(0.08), .primary.opacity(0.18)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
+        }
+        .accessibilityHidden(true)
+    }
 }
 
 /// The outline of a graded card's case, with corners that scale with its size.
@@ -123,6 +181,7 @@ struct EmptyCardSlot: View {
     }
 }
 
+/// The set and language of a card, and below that, a line for each price with the finish that it's for.
 struct GradedCardLabel: View {
     let details: GradedCardDetails
     /// Whether to show the set's full name instead of its code.
@@ -132,99 +191,104 @@ struct GradedCardLabel: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .caption2) private var fontSize: CGFloat = 11
-    @ScaledMetric(relativeTo: .caption2) private var treatmentFontSize: CGFloat = 9.5
+    @ScaledMetric(relativeTo: .caption2) private var priceFontSize: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .caption2) private var finishFontSize: CGFloat = 9.5
     /// Fixed, so that cards next to each other line up even if one's text has to shrink.
-    @ScaledMetric(relativeTo: .caption2) private var height = GradedCardMetrics.labelHeight
+    private var height = GradedCardLabelHeight()
+
+    init(details: GradedCardDetails, showsSetName: Bool = false, scale: CGFloat = 1) {
+        self.details = details
+        self.showsSetName = showsSetName
+        self.scale = scale
+    }
 
     var body: some View {
         // The lines overlap a little, but only where neither has any text.
         VStack(alignment: .leading, spacing: -1.5 * scale) {
-            // Shrinks both sides together, so a long price doesn't cut off the set.
-            ViewThatFits(in: .horizontal) {
-                ForEach([1, 0.9, 0.8, 0.7, 0.6], id: \.self) { shrinkage in
-                    setAndValue(fontSize: fontSize * scale * shrinkage)
+            if showsSetName {
+                // Only for the large card. Trying all of these takes too long for every card in a grid.
+                ViewThatFits(in: .horizontal) {
+                    ForEach([1, 0.9, 0.8, 0.7, 0.6], id: \.self) { shrinkage in
+                        printingAndLanguage(fontSize: fontSize * scale * shrinkage)
+                    }
+                    // For a set's name that's too long for one line.
+                    printingAndLanguage(fontSize: fontSize * scale * 0.52, lineLimit: 2)
                 }
-                if showsSetName {
-                    wrappedSetAndValue
-                }
+            } else {
+                printingAndLanguage(fontSize: fontSize * scale)
             }
-            treatmentAndLanguage
+            ForEach(Array(details.prices.enumerated()), id: \.offset) { _, price in
+                finishAndPrice(price)
+                    // It doesn't move along while it disappears, so it would end up on top of the card.
+                    .transition(.opacity.animation(.easeOut(duration: 0.1)))
+            }
         }
+        .monospacedDigit()
         // Otherwise the text would shrink to fit the height too.
         .fixedSize(horizontal: false, vertical: true)
-        .frame(height: height * scale)
-        .animation(reduceMotion ? nil : .smooth, value: details.treatment)
+        .frame(height: height(lineCount: details.labelLineCount) * scale, alignment: .top)
+        .animation(reduceMotion ? nil : .smooth, value: details.prices.map(\.finish))
         .animation(reduceMotion ? nil : .smooth, value: details.language)
     }
 
-    private var treatmentAndLanguage: some View {
-        HStack(spacing: 0) {
-            Text(details.treatment)
-                .minimumScaleFactor(0.7)
+    private func printingAndLanguage(fontSize: CGFloat, lineLimit: Int = 1) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            printing
+                .lineLimit(lineLimit)
+                .minimumScaleFactor(0.6)
             Spacer(minLength: 4 * scale)
             if let language = details.language, language != .english {
                 Text(verbatim: language.printedCode)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
                     .layoutPriority(1)
                     .accessibilityLabel(language.name)
             }
         }
-        .font(.system(size: treatmentFontSize * scale, weight: .semibold, design: .rounded))
-        // Section headers dim the secondary style.
+        .font(.system(size: fontSize, weight: .bold, design: .rounded))
+        // Section headers dim the primary and secondary styles.
         .foregroundStyle(Color.secondary)
-        .lineLimit(1)
-        .contentTransition(.opacity)
     }
 
     private var printing: Text {
-        let set = showsSetName ? details.setName : details.setCode.uppercased()
-        return Text(verbatim: "\(set) #\(details.collectorNumber)")
+        Text(verbatim: "\(showsSetName ? details.setName : details.setCode.uppercased()) #\(details.collectorNumber)")
     }
 
-    /// For a set's name that's too long for one line.
-    private var wrappedSetAndValue: some View {
-        HStack(spacing: 0) {
-            printing
-                .font(.system(size: fontSize * scale * 0.52, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.secondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
+    /// Only has the price for a copy in the regular finish.
+    private func finishAndPrice(_ finishPrice: GradedCardDetails.FinishPrice) -> some View {
+        let price = finishPrice.price
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            if let finish = finishPrice.finish {
+                Text(finish)
+                    .font(.system(size: finishFontSize * scale, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.secondary)
+                    .minimumScaleFactor(0.7)
+                    .contentTransition(.opacity)
+            }
             Spacer(minLength: 4 * scale)
-            value
-                .font(.system(size: fontSize * scale, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.primary)
-                .lineLimit(1)
-                .layoutPriority(1)
-        }
-        .monospacedDigit()
-    }
-
-    private func setAndValue(fontSize: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            printing
-                .foregroundStyle(Color.secondary)
-            Spacer(minLength: 4 * scale)
-            value
-                .layoutPriority(1)
-        }
-        .font(.system(size: fontSize, weight: .bold, design: .rounded))
-        // Section headers dim the primary and secondary styles.
-        .foregroundStyle(Color.primary)
-        .monospacedDigit()
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-    }
-
-    @ViewBuilder
-    private var value: some View {
-        if let price = details.price {
-            Text(price, format: .cardValue)
+            CardPriceText(price: price)
+                .font(.system(size: priceFontSize * scale, weight: .bold, design: .rounded))
                 // Rolls the digits up or down to the new price.
-                .contentTransition(.numericText(value: NSDecimalNumber(decimal: price).doubleValue))
+                .contentTransition(.numericText(value: NSDecimalNumber(decimal: price ?? 0).doubleValue))
                 .animation(reduceMotion ? nil : .snappy, value: price)
+                .foregroundStyle(price == nil ? Color.secondary : Color.primary)
+                .layoutPriority(1)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a card is worth, or a dash if nobody knows.
+private struct CardPriceText: View {
+    let price: Decimal?
+
+    var body: some View {
+        if let price {
+            Text(price, format: .cardValue)
                 .accessibilityLabel("Value: \(price, format: .currency(code: "USD"))")
         } else {
             Text(verbatim: "–")
-                .foregroundStyle(Color.secondary)
                 .accessibilityLabel("No price")
         }
     }
@@ -254,17 +318,24 @@ struct QuantityBadge: View {
     }
 }
 
-/// Looks and animates like the toggle that a list's rows have while they can be selected.
-private struct SelectionToggle: View {
+/// A checkmark, or an empty circle to put it in. Stays visible on top of any artwork.
+private struct CardSelectionMark: View {
     let isSelected: Bool
 
     var body: some View {
         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
             .resizable()
-            .foregroundStyle(isSelected ? Color.white : Color(uiColor: .tertiaryLabel), Color.accentColor)
+            .fontWeight(.medium)
+            .foregroundStyle(.white, Color.accentColor)
             // Draws the checkmark, but only fades it out.
             .contentTransition(isSelected ? .symbolEffect(.replace) : .opacity)
-            .frame(width: 22, height: 22)
+            .background {
+                Circle()
+                    .fill(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.35)))
+                    .padding(isSelected ? -1.5 : 0)
+            }
+            .frame(width: 24, height: 24)
+            .shadow(color: .black.opacity(0.3), radius: 2)
             // The card has the selected trait instead.
             .accessibilityHidden(true)
     }

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 
-/// The latest known prices of the cards in the collection.
+/// The latest known prices of the cards in the collection and the lists.
 ///
 /// Only kept on this device, because syncing every change in price would be wasteful.
 @Observable
@@ -29,6 +29,11 @@ final class CardPrices {
     /// What one copy is worth in US dollars, if anyone knows.
     func price(of card: CollectionCard) -> Decimal? {
         card.printingID.flatMap { entries[$0] }?.prices[card.finish]
+    }
+
+    /// The same for each finish of that card's variant that has a price.
+    func prices(ofVariant card: CollectionCard) -> [CardFinish: Decimal] {
+        card.printingID.flatMap { entries[$0] }?.prices ?? [:]
     }
 
     /// What every copy of every card in a node is worth in US dollars, including the ones in nodes inside

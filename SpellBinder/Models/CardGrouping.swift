@@ -150,17 +150,15 @@ nonisolated struct CollapsedCardGroups: Equatable, Sendable {
 
 /// Only stored on this device, because syncing them would be wasteful.
 extension CollapsedCardGroups {
-    /// The ones in `node`, or at the top level if it's `nil`.
-    init(savedFor node: CollectionNode?) {
-        ids = Set(UserDefaults.standard.stringArray(forKey: Self.key(for: node)) ?? [])
+    init(savedFor place: CardPlace) {
+        ids = Set(UserDefaults.standard.stringArray(forKey: Self.key(for: place)) ?? [])
     }
 
-    func save(for node: CollectionNode?) {
-        UserDefaults.standard.set(ids.isEmpty ? nil : ids.sorted(), forKey: Self.key(for: node))
+    func save(for place: CardPlace) {
+        UserDefaults.standard.set(ids.isEmpty ? nil : ids.sorted(), forKey: Self.key(for: place))
     }
 
-    private static func key(for node: CollectionNode?) -> String {
-        guard let node else { return "collapsedCardGroups" }
-        return "collapsedCardGroups.\(node.uuid.uuidString)"
+    private static func key(for place: CardPlace) -> String {
+        "collapsedCardGroups.\(place.node?.uuid.uuidString ?? place.library.rawValue)"
     }
 }

@@ -79,7 +79,7 @@ struct CardSearchField: View {
 
 extension View {
     /// Puts glass behind the view. Interactive glass reacts to touches.
-    func glassBackground(in shape: some Shape, isInteractive: Bool = true) -> some View {
-        glassEffect(.regular.interactive(isInteractive), in: shape)
+    func glassBackground(in shape: some Shape, tint: Color? = nil, isInteractive: Bool = true) -> some View {
+        glassEffect(.regular.tint(tint).interactive(isInteractive), in: shape)
     }
 }

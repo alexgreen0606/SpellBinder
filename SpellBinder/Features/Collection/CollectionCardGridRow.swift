@@ -10,15 +10,32 @@ struct CollectionCardGridRow: View {
     let stacks: ArraySlice<CollectionCardStack>
     /// How many copies of each card are selected, or `nil` while they can't be.
     let selection: Binding<[CollectionCard.ID: Int]>?
+    /// `nil` for the user's own cards.
+    var catalog: CardCatalog?
 
     var body: some View {
+        let labelLineCount = stacks.compactMap { stack in
+            catalog?.printing(stack).map { GradedCardDetails(variant: $0).labelLineCount }
+        }.max() ?? 1
         HStack(alignment: .top, spacing: CardGrid.spacing) {
             ForEach(stacks) { stack in
-                CollectionCardGridItem(
-                    stack: stack,
-                    selectedQuantity: selectedQuantity(of: stack),
-                    showsQuantity: true
-                )
+                Group {
+                    if let catalog {
+                        if let printing = catalog.printing(stack) {
+                            CatalogCardGridItem(
+                                printing: printing,
+                                catalog: catalog,
+                                selectedQuantity: selectedQuantity(of: stack),
+                                labelLineCount: labelLineCount
+                            )
+                        }
+                    } else {
+                        CollectionCardGridItem(
+                            stack: stack,
+                            selectedQuantity: selectedQuantity(of: stack)
+                        )
+                    }
+                }
                 .frame(maxWidth: .infinity)
             }
             // Keeps the cards in an incomplete row the same size.
@@ -45,19 +62,21 @@ struct CollectionCardGridRow: View {
     }
 }
 
-/// A card in the collection. Tapping it shows it large, so it needs `cardCarousel`. Holding it opens
-/// a menu to edit or delete it.
+/// A card in the collection or the lists. Tapping it shows it large, so it needs `largeCard`. Holding it opens
+/// a menu to favorite, edit, or delete it. Among the favorites, the menu only opens its details or unfavorites it.
 ///
 /// While it can be selected, tapping it only selects one copy, or deselects all of them, and there's no
 /// menu. If there are several copies, a selected card shows how many are, between buttons to select more or
 /// fewer.
 struct CollectionCardGridItem: View {
-    /// Everything that this counts, edits, and deletes.
+    /// Everything that this counts, favorites, edits, and deletes. Has to be kept in one place, unless it's among the
+    /// favorites.
     let stack: CollectionCardStack
     /// How many copies are selected, or `nil` while they can't be.
     var selectedQuantity: Binding<Int>?
-    /// Whether there's a badge with the number of copies. Only makes sense in the place where they're kept.
-    var showsQuantity = false
+    /// Whether this is among the favorites, and not in the place where the copies are kept. There's no badge with how many there
+    /// are, and they can't be edited or deleted.
+    var isAmongFavorites = false
 
     @Environment(\.modelContext) private var modelContext
     @Environment(CardPresenter.self) private var presenter
@@ -68,6 +87,13 @@ struct CollectionCardGridItem: View {
     @State private var badgeSize = CGSize.zero
     @State private var deletion: CollectionDeletion?
     @State private var isConfirmingDeletion = false
+    private var labelHeight = GradedCardLabelHeight()
+
+    init(stack: CollectionCardStack, selectedQuantity: Binding<Int>? = nil, isAmongFavorites: Bool = false) {
+        self.stack = stack
+        self.selectedQuantity = selectedQuantity
+        self.isAmongFavorites = isAmongFavorites
+    }
 
     private var card: CollectionCard { stack.card }
 
@@ -79,36 +105,19 @@ struct CollectionCardGridItem: View {
         quantity > 1 ? String(localized: "Remove \(quantity) Copies") : String(localized: "Remove Card")
     }
 
-    /// Why these copies can't be edited together, which only happens among the crown jewels.
-    private var editingProblem: String? {
-        if !stack.isInOnePlace {
-            return String(localized: "Copies are in different places")
-        }
-        return stack.isInOneLanguage ? nil : String(localized: "Copies are in different languages")
+    private var favoriteTitle: String {
+        card.library.favoriteTitle(isFavorite: stack.isFavorite)
     }
 
     var body: some View {
         ContextMenuContainer(
-            outline: BadgedGradedCardShape(badgeSize: showsQuantity && quantity > 1 ? badgeSize : nil),
-            isEnabled: selectedQuantity == nil
+            outline: BadgedGradedCardShape(badgeSize: !isAmongFavorites && quantity > 1 ? badgeSize : nil),
+            isEnabled: selectedQuantity == nil,
+            height: { [labelHeight = labelHeight(lineCount: 1)] width in
+                GradedCardMetrics.caseHeight(forWidth: width, labelHeight: labelHeight)
+            }
         ) {
-            UIMenu(children: [
-                UIAction(
-                    title: String(localized: "Edit"),
-                    subtitle: editingProblem,
-                    image: UIImage(systemName: "pencil"),
-                    attributes: editingProblem == nil ? [] : .disabled
-                ) { _ in
-                    edit()
-                },
-                UIAction(
-                    title: deleteTitle,
-                    image: UIImage(systemName: "trash"),
-                    attributes: .destructive
-                ) { _ in
-                    confirmDeletion()
-                },
-            ])
+            UIMenu(children: menuActions)
         } content: {
             Button {
                 if let selectedQuantity {
@@ -124,11 +133,16 @@ struct CollectionCardGridItem: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityValue(selectionDescription)
             .accessibilityActions {
+                // There's no menu while selecting either.
                 if selectedQuantity == nil {
-                    if editingProblem == nil {
-                        Button("Edit", action: edit)
+                    if isAmongFavorites {
+                        Button("Card Details", action: openDetails)
                     }
-                    Button(deleteTitle, action: confirmDeletion)
+                    Button(favoriteTitle, action: toggleFavorite)
+                    if !isAmongFavorites {
+                        Button("Edit", action: edit)
+                        Button(deleteTitle, action: confirmDeletion)
+                    }
                 }
             }
             // Not in the label, because buttons don't work inside another button.
@@ -137,11 +151,47 @@ struct CollectionCardGridItem: View {
                     .animation(.smooth(duration: 0.25), value: isSelected)
             }
         }
-        .deleteConfirmation(deletion, isPresented: $isConfirmingDeletion) { deletion in
-            withAnimation {
-                deletion.perform(in: modelContext)
+        .background {
+            // Not there until it's needed, because making one for every card slows down scrolling.
+            if let deletion {
+                Color.clear
+                    .deleteConfirmation(deletion, isPresented: $isConfirmingDeletion) { deletion in
+                        withAnimation {
+                            deletion.perform(in: modelContext)
+                        }
+                    }
             }
         }
+    }
+
+    private var menuActions: [UIAction] {
+        let favoriteAction = UIAction(
+            title: favoriteTitle,
+            image: card.library.favoriteMenuImage(isFavorite: stack.isFavorite)
+        ) { _ in
+            toggleFavorite()
+        }
+        guard !isAmongFavorites else {
+            return [
+                UIAction(title: String(localized: "Card Details"), image: UIImage(systemName: "info.circle")) { _ in
+                    openDetails()
+                },
+                favoriteAction,
+            ]
+        }
+        return [
+            favoriteAction,
+            UIAction(title: String(localized: "Edit"), image: UIImage(systemName: "pencil")) { _ in
+                edit()
+            },
+            UIAction(
+                title: deleteTitle,
+                image: UIImage(systemName: "trash"),
+                attributes: .destructive
+            ) { _ in
+                confirmDeletion()
+            },
+        ]
     }
 
     @ViewBuilder
@@ -162,14 +212,17 @@ struct CollectionCardGridItem: View {
 
     private var gradedCard: some View {
         GradedCard(
-            details: stack.details(with: prices, showsQuantity: showsQuantity),
+            details: stack.details(with: prices, showsQuantity: !isAmongFavorites),
             isSelected: selectedQuantity.map { $0.wrappedValue > 0 },
+            // The stepper covers the card instead.
+            hidesSelectionMark: isSelected && quantity > 1,
             onBadgeResize: { badgeSize = $0 }
         ) {
             CardSidesView(
                 name: card.printedName,
                 url: card.imageURL,
                 back: card.back,
+                isInSlot: true,
                 onLoad: { image = $0 }
             )
         }
@@ -177,8 +230,22 @@ struct CollectionCardGridItem: View {
         .cardSource(card.uuid)
     }
 
+    private func toggleFavorite() {
+        withAnimation {
+            stack.setFavorite(!stack.isFavorite, in: modelContext)
+        }
+    }
+
     private func edit() {
-        navigator.sheet = .editCard(stack)
+        navigator.edit(stack)
+    }
+
+    private func openDetails() {
+        presenter.openDetails(
+            of: stack.largeCardItem(with: prices),
+            image: image,
+            label: stack.details(with: prices)
+        )
     }
 
     private func confirmDeletion() {
@@ -216,9 +283,11 @@ private struct SelectedCopiesStepper: View {
             .animation(reduceMotion ? nil : .snappy, value: value)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
+            .foregroundStyle(.white)
             .padding(4)
             .frame(width: 44, height: 44)
-            .glassBackground(in: .circle, isInteractive: false)
+            // The same color as the checkmark of a selected card with just one copy.
+            .glassBackground(in: .circle, tint: .accentColor, isInteractive: false)
             // Tapping it deselects the card, like tapping anywhere else on it.
             .allowsHitTesting(false)
             // The card says how many are selected instead.

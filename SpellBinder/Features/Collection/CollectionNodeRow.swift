@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// A node in the collection, with a summary of what's directly inside it and the value of every card in it.
+/// A node in the collection or the lists, with a summary of what's directly inside it and the value of every card in it.
 /// Swiping it asks whether to delete it.
 struct CollectionNodeRow: View {
     /// The space that the list leaves above and below a row's content.
@@ -89,7 +89,7 @@ struct CollectionNodeRow: View {
     @ViewBuilder
     private var value: some View {
         if let value = prices.value(of: node) {
-            Text(value, format: .currency(code: "USD"))
+            Text(value, format: .cardValue)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -107,29 +107,13 @@ struct CollectionNodeRow: View {
             HStack(spacing: 10) {
                 ForEach(CollectionKind.allCases, id: \.self) { kind in
                     if let count = children[kind]?.count {
-                        self.count(count, of: kind.name, image: Image(systemName: kind.systemImage))
+                        CountLabel(count: count, name: kind.name, image: Image(systemName: kind.systemImage))
                     }
                 }
                 if cardCount > 0 {
-                    count(cardCount, of: "Cards", image: Image(.card))
+                    CountLabel(cardCount: cardCount)
                 }
             }
         }
-    }
-
-    private func count(
-        _ count: Int,
-        of name: LocalizedStringResource,
-        image: Image
-    ) -> some View {
-        HStack(spacing: 3) {
-            image
-                .imageScale(.small)
-            Text(count, format: .number)
-                .monospacedDigit()
-        }
-        .lineLimit(1)
-        .accessibilityElement()
-        .accessibilityLabel("\(name): \(count)")
     }
 }

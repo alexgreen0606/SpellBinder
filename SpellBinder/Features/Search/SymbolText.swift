@@ -5,15 +5,16 @@ struct SymbolText: View {
     enum Style {
         /// Symbols in the middle of text.
         case body
-        /// Larger symbols for what a card costs, next to its name in the `title` or `headline` font.
-        case titleCost, headlineCost
+        /// Symbols for what a card costs, on a line above its name in the `title` font.
+        case titleCost
+        /// The same, but next to its name in the `headline` font.
+        case headlineCost
     }
 
     let text: String
 
     @ScaledMetric private var symbolSize: CGFloat
-    /// How far the symbols go below the bottom of the letters, to be centered on the capital ones. Negative if they're
-    /// smaller than those.
+    /// How far the symbols go below the bottom of the letters, to be centered on the capital ones.
     @ScaledMetric private var symbolDescent: CGFloat
 
     init(_ text: String, style: Style = .body) {
@@ -23,8 +24,8 @@ struct SymbolText: View {
             _symbolSize = ScaledMetric(wrappedValue: 14, relativeTo: .body)
             _symbolDescent = ScaledMetric(wrappedValue: 1.25, relativeTo: .body)
         case .titleCost:
-            _symbolSize = ScaledMetric(wrappedValue: 15, relativeTo: .title)
-            _symbolDescent = ScaledMetric(wrappedValue: -2.5, relativeTo: .title)
+            _symbolSize = ScaledMetric(wrappedValue: 18, relativeTo: .title)
+            _symbolDescent = ScaledMetric(wrappedValue: 0, relativeTo: .title)
         case .headlineCost:
             _symbolSize = ScaledMetric(wrappedValue: 15, relativeTo: .headline)
             _symbolDescent = ScaledMetric(wrappedValue: 1.5, relativeTo: .headline)

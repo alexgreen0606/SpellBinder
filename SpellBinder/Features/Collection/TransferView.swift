@@ -1,16 +1,16 @@
 import SwiftData
 import SwiftUI
 
-/// A sheet for moving nodes and cards to another place in the collection.
+/// A sheet for moving nodes and cards to another place. Only cards can go to another library.
 struct TransferView: View {
     let items: CollectionItems
-    /// Where the items are now, or `nil` for the top level of the collection.
-    let source: CollectionNode?
+    /// Where the items are now.
+    let source: CardPlace
     let onTransfer: () -> Void
 
     @Environment(\.modelContext) private var modelContext
 
-    init(items: CollectionItems, from source: CollectionNode?, onTransfer: @escaping () -> Void) {
+    init(items: CollectionItems, from source: CardPlace, onTransfer: @escaping () -> Void) {
         self.items = items
         self.source = source
         self.onTransfer = onTransfer
@@ -18,9 +18,9 @@ struct TransferView: View {
 
     var body: some View {
         DestinationForm(
-            "Transfer \(items.noun.localizedCapitalized)",
-            origin: DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)"),
-            source: DestinationForm.Place(node: source),
+            "Move \(items.noun.localizedCapitalized)",
+            origin: .chip(DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)")),
+            source: source,
             // A node can't go inside itself.
             excludedNodes: items.nodes
         ) { destination in
@@ -34,16 +34,15 @@ struct TransferView: View {
 
 private extension CollectionItems {
     /// Moves the nodes below the ones that are already in `destination`, in the same order as before.
-    /// `destination` is `nil` for the top level of the collection.
-    func move(to destination: CollectionNode?, in context: ModelContext) {
+    func move(to destination: CardPlace, in context: ModelContext) {
         let siblings = try? context.fetch(
-            FetchDescriptor(predicate: CollectionNode.isChild(of: destination))
+            FetchDescriptor(predicate: CollectionNode.isDirectly(at: destination))
         )
         var sortedSiblings = (siblings ?? []).inManualOrder()
         for node in nodes.inManualOrder() {
             sortedSiblings.place(node, at: sortedSiblings.count)
             sortedSiblings.append(node)
-            node.parent = destination
+            node.place = destination
         }
         for copies in copies {
             copies.card.move(copies.quantity, to: destination, in: context)
@@ -54,6 +53,6 @@ private extension CollectionItems {
 }
 
 #Preview {
-    TransferView(items: CollectionItems(), from: nil) {}
+    TransferView(items: CollectionItems(), from: CardPlace(topLevelOf: .collection)) {}
         .modelContainer(for: CollectionNode.self, inMemory: true)
 }

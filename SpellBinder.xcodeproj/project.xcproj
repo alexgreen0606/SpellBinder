@@ -21,20 +21,20 @@
   ],
   "files": [
     { "path": "Info.plist" },
-    { "kind": "folder", "path": "Command Zone", "target-membership": [ "Command Zone" ] },
+    { "kind": "folder", "path": "SpellBinder", "target-membership": [ "SpellBinder" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/Command Zone.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/SpellBinder.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
       ],
     },
   ],
   "targets": [
     {
-      "name": "Command Zone",
+      "name": "SpellBinder",
       "id": "000000000000000100000000",
-      "product": "Products/Command Zone.app",
+      "product": "Products/SpellBinder.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",

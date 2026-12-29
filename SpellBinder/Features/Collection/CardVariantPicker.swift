@@ -43,7 +43,11 @@ struct CardVariantPicker: View {
         var source = tappedCard
         if source.frame.isEmpty {
             source.frame = firstFrame
+        } else if source.label == nil {
+            // It got a case in the meantime.
+            source.frame.size = firstFrame.size
         }
+        source.label = source.label ?? GradedCardDetails(variant: source.card)
         return source
     }
 
@@ -64,7 +68,7 @@ struct CardVariantPicker: View {
                 // Without a frame, it stays in the first place and reports where that is.
                 stack: tappedCard,
                 isStacked: true,
-                onSelect: { _, _ in },
+                onSelect: { _ in },
                 onMove: { _, frame in
                     firstFrame = frame
                     flight?.land(at: frame)
@@ -77,7 +81,7 @@ struct CardVariantPicker: View {
                 hiddenCardID: hiddenCardID,
                 stack: source,
                 isStacked: isStacked
-            ) { variant, _ in
+            ) { variant in
                 onSelect(variant)
             }
             .task {
@@ -94,10 +98,19 @@ struct CardVariantPicker: View {
         }
     }
 
+    /// The card can only slide on once it's here and in its case.
+    private func waitForCard(since start: ContinuousClock.Instant) async {
+        await flight?.waitUntilEnd()
+        if tappedCard.label == nil, !tappedCard.frame.isEmpty {
+            try? await Task.sleep(until: start + .seconds(CardGridItem.caseDuration + 0.05))
+        }
+    }
+
     private func load() async {
         let card = tappedCard.card
+        let start = ContinuousClock.now
         guard let oracleID = card.oracleID else {
-            await flight?.waitUntilEnd()
+            await waitForCard(since: start)
             onSelect(source)
             return
         }
@@ -105,8 +118,7 @@ struct CardVariantPicker: View {
         phase = .loading
         do {
             let printings = try await ScryfallClient.allPrintings(oracleID: oracleID)
-            // The card can only slide on once it's here.
-            await flight?.waitUntilEnd()
+            await waitForCard(since: start)
             guard !Task.isCancelled else { return }
             if printings.count(where: { $0.printedName == card.printedName }) > 1 {
                 phase = .loaded(ScryfallClient.CardPage(data: printings, nextPage: nil))

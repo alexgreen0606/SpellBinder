@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Everything directly inside a node, or at the top level of the collection: nodes first, then cards. The
-/// top level also has the most valuable cards above that. If the cards are grouped, each group has a section
+/// Everything directly inside a node, or at the top level of a library: nodes first, then cards. The top
+/// level also has the user's favorite cards or grails above that. If the cards are grouped, each group has a section
 /// that can be collapsed.
 /// Tapping a node opens it, dragging one moves it among the others, and swiping one deletes it. Tapping a card
 /// shows it large.
@@ -20,13 +20,10 @@ struct CollectionNodeList: View {
     /// A row that the list can scroll to.
     private enum Row: Hashable {
         case node(CollectionNode.ID)
-        case groupHeader(CardGroup.ID)
-        /// The one that starts with the card at this index of a group.
-        case cards(groupID: CardGroup.ID, start: Int)
+        case cards(CardGridRowID)
     }
 
-    /// `nil` for the top level.
-    let parent: CollectionNode?
+    let place: CardPlace
     /// How to sort the cards here. The nodes are always in the user's own order.
     @Binding var sorting: CardSorting
     @Binding var grouping: CardGrouping
@@ -40,24 +37,30 @@ struct CollectionNodeList: View {
     /// Saved whenever it changes. Not in `@AppStorage`, because that wouldn't animate.
     @State private var collapsedGroups: CollapsedCardGroups
     @State private var cardPresenter = CardPresenter()
-    @State private var crownJewelPresenter = CardPresenter()
+    @State private var favoritePresenter = CardPresenter()
+    @State private var keptFavorites = KeptFavorites()
     @State private var isSelecting = false
     @State private var selection = Selection()
     @State private var deletion: CollectionDeletion?
     @State private var isConfirmingDeletion = false
+    @State private var export: CollectionExport?
+    @State private var isExporting = false
     /// The list's global frame, including the parts behind the bars.
     @State private var frame = CGRect.zero
     /// The items to choose a new place for, while the sheet for that is open.
     @State private var transferredItems: CollectionItems?
 
-    init(parent: CollectionNode?, sorting: Binding<CardSorting>, grouping: Binding<CardGrouping>) {
-        self.parent = parent
+    init(place: CardPlace, sorting: Binding<CardSorting>, grouping: Binding<CardGrouping>) {
+        self.place = place
         _sorting = sorting
         _grouping = grouping
-        _collapsedGroups = State(initialValue: CollapsedCardGroups(savedFor: parent))
-        _nodes = Query(filter: CollectionNode.isChild(of: parent))
-        _cards = Query(filter: CollectionCard.isInside(parent), sort: sorting.wrappedValue.descriptors)
+        _collapsedGroups = State(initialValue: CollapsedCardGroups(savedFor: place))
+        _nodes = Query(filter: CollectionNode.isDirectly(at: place))
+        _cards = Query(filter: CollectionCard.isDirectly(at: place), sort: sorting.wrappedValue.descriptors)
     }
+
+    /// `nil` for the top level.
+    private var parent: CollectionNode? { place.node }
 
     var body: some View {
         let sortedNodes = nodes.inManualOrder()
@@ -67,8 +70,12 @@ struct CollectionNodeList: View {
             // Has no selection otherwise, because a node's row would stay highlighted after going back.
             List(selection: isSelecting ? $selection.nodeIDs : nil) {
                 if parent == nil {
-                    // Its cards can be from anywhere in the collection, so they can't be selected here.
-                    CrownJewelsSection(presenter: crownJewelPresenter)
+                    // Its cards can be from anywhere in the library, so they can't be selected here.
+                    FavoritesSection(
+                        library: place.library,
+                        presenter: favoritePresenter,
+                        keptFavorites: keptFavorites
+                    )
                         .selectionDisabled()
                         .disabled(isSelecting)
                 }
@@ -97,12 +104,23 @@ struct CollectionNodeList: View {
                     .listSectionMargins(.horizontal, 0)
                 }
                 ForEach(groups) { group in
-                    cardGrid(of: group)
+                    let isBelowHeader = group.name == nil && nodes.isEmpty
+                    CardGroupSection(
+                        group: group,
+                        collapsedGroups: $collapsedGroups,
+                        selection: isSelecting ? $selection.cardQuantities : nil,
+                        // Only the top level has a header.
+                        isAtTop: isBelowHeader && parent != nil
+                    ) {
+                        if isBelowHeader {
+                            cardGridHeader
+                        }
+                    }
                 }
             }
             .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
-            // The first section goes right below the toolbar, which has the title.
-            .contentMargins(.top, 0, for: .scrollContent)
+            // The first section goes just below the toolbar, as far away as search results are.
+            .contentMargins(.top, CardGrid.topMargin, for: .scrollContent)
             .onGeometryChange(for: CGRect.self) { geometry in
                 let frame = geometry.frame(in: .global)
                 let insets = geometry.safeAreaInsets
@@ -120,46 +138,41 @@ struct CollectionNodeList: View {
             }
             .onChange(of: sorting) {
                 Task {
-                    await scrollToFirstCard(of: groups, with: reader)
+                    await reader.scrollToFirstCard(of: groups)
                 }
             }
             .onChange(of: grouping) {
                 Task {
-                    await scrollToFirstCard(of: groups, with: reader)
+                    await reader.scrollToFirstCard(of: groups)
                 }
             }
         }
-        .collectionCardCarousel(cardPresenter) {
+        .collectionLargeCard(cardPresenter, library: place.library) {
             groups.flatMap(\.stacks)
-        } items: {
-            // Leaves out the ones that are hidden, because they have no place to zoom back into.
-            groups.filter { !collapsedGroups.contains($0) }
-                .flatMap { group in
-                    group.stacks.enumerated().map { index, stack in
-                        var item = stack.carouselItem(with: prices, showsQuantity: true)
-                        item.column = index % CollectionCardGridRow.columnCount
-                        return item
-                    }
-                }
         }
         .background {
             if parent == nil {
-                CrownJewelsCarousel(presenter: crownJewelPresenter)
+                LargeFavoriteCard(
+                    library: place.library,
+                    presenter: favoritePresenter,
+                    keptFavorites: keptFavorites
+                )
             }
         }
         .overlay {
             if isEmpty {
                 ContentUnavailableView(
                     "No Cards Yet",
-                    systemImage: parent?.systemImage ?? "books.vertical"
+                    systemImage: place.systemImage
                 )
             }
         }
         .sheet(item: $transferredItems) { items in
-            TransferView(items: items, from: parent) {
+            TransferView(items: items, from: place) {
                 isSelecting = false
             }
         }
+        .collectionExporter(export, isPresented: $isExporting)
         .navigationBarBackButtonHidden(isSelecting)
         .toolbar {
             if isSelecting {
@@ -169,7 +182,7 @@ struct CollectionNodeList: View {
             }
         }
         .onChange(of: collapsedGroups) {
-            collapsedGroups.save(for: parent)
+            collapsedGroups.save(for: place)
         }
         .onChange(of: isSelecting) {
             if !isSelecting {
@@ -182,7 +195,7 @@ struct CollectionNodeList: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if parent == nil {
+        if place == CardPlace(topLevelOf: .collection) {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Settings", systemImage: "gearshape") {
                     // TODO: Open the settings.
@@ -192,10 +205,10 @@ struct CollectionNodeList: View {
         ToolbarItem(placement: .primaryAction) {
             CollectionViewMenu(sorting: $sorting, grouping: $grouping)
         }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             optionsMenu
         }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             addMenu
         }
@@ -233,7 +246,7 @@ struct CollectionNodeList: View {
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
-            Button("Transfer", systemImage: "arrow.left.arrow.right") {
+            Button("Move", systemImage: "arrow.left.arrow.right") {
                 transferredItems = selectedItems
             }
             .disabled(selection.isEmpty || !canTransfer)
@@ -251,17 +264,17 @@ struct CollectionNodeList: View {
         )
     }
 
-    /// Whether there's anywhere else to put the selection. Something inside a node can always go to the top
-    /// level, but something at the top level needs a node that isn't selected too.
+    /// Whether there's anywhere else to put the selection. Cards can always go to the other library, and something
+    /// inside a node can go to the top level, but a node at the top level needs one that isn't selected too.
     private var canTransfer: Bool {
-        parent != nil || nodes.contains { !selection.nodeIDs.contains($0.id) }
+        selection.nodeIDs.isEmpty || parent != nil || nodes.contains { !selection.nodeIDs.contains($0.id) }
     }
 
     /// Goes above the first section. The top level needs it because it has no navigation title.
     @ViewBuilder
     private var header: some View {
         if parent == nil {
-            Text("Collection")
+            Text(place.library.name)
         }
     }
 
@@ -299,25 +312,17 @@ struct CollectionNodeList: View {
         }
         for group in groups {
             if let index = group.stacks.firstIndex(where: { $0.copies.contains { $0.uuid == id } }) {
-                return .cards(groupID: group.id, start: index - index % CollectionCardGridRow.columnCount)
+                return .cards(
+                    .cards(groupID: group.id, start: index - index % CollectionCardGridRow.columnCount)
+                )
             }
         }
         return nil
     }
 
-    private func scrollToFirstCard(of groups: [CardGroup], with reader: ScrollViewProxy) async {
-        guard let group = groups.first else { return }
-        let row = group.name == nil ? Row.cards(groupID: group.id, start: 0) : .groupHeader(group.id)
-        // The list doesn't scroll while its rows are changing.
-        try? await Task.sleep(for: .milliseconds(50))
-        withAnimation {
-            reader.scrollTo(row, anchor: .top)
-        }
-    }
-
     private func scroll(toRevealed row: Row?, in groups: [CardGroup], with reader: ScrollViewProxy) async {
         guard let row else { return }
-        if case .cards(let groupID, _) = row,
+        if case .cards(.cards(let groupID, _)) = row,
            let group = groups.first(where: { $0.id == groupID }),
            collapsedGroups.contains(group) {
             collapsedGroups.toggle(group)
@@ -326,64 +331,37 @@ struct CollectionNodeList: View {
         try? await Task.sleep(for: .milliseconds(50))
         guard !Task.isCancelled else { return }
         switch row {
-        case .node(let id): reader.scrollTo(id, anchor: .center)
-        case .groupHeader, .cards: reader.scrollTo(row, anchor: .center)
-        }
-        navigator.revealedID = nil
-    }
-
-    private func cardGrid(of group: CardGroup) -> some View {
-        let columnCount = CollectionCardGridRow.columnCount
-        let isExpanded = !collapsedGroups.contains(group)
-        let rowStarts = Array(stride(from: 0, to: group.stacks.count, by: columnCount))
-        return Section {
-            Group {
-                if let name = group.name {
-                    // A row instead of the section's header, because the list can't scroll to those.
-                    CardGroupHeader(
-                        name: name,
-                        quantity: group.quantity,
-                        selectedQuantity: isSelecting ? selectedQuantity(of: group) : 0,
-                        isExpanded: isExpanded
-                    ) {
-                        withAnimation {
-                            collapsedGroups.toggle(group)
-                        }
-                    }
-                    // Lines up with the cards.
-                    .padding(.horizontal)
-                    .id(Row.groupHeader(group.id))
-                }
-                if isExpanded {
-                    ForEach(rowStarts, id: \.self) { start in
-                        CollectionCardGridRow(
-                            // The list can still ask for a row right after its cards are deleted.
-                            stacks: group.stacks.dropFirst(start).prefix(columnCount),
-                            selection: isSelecting ? $selection.cardQuantities : nil
-                        )
-                        .padding(.horizontal)
-                        .padding(.vertical, 6)
-                        .id(Row.cards(groupID: group.id, start: start))
-                    }
-                }
+        case .node(let id):
+            reader.scrollTo(id, anchor: .center)
+            navigator.didReveal()
+        case .cards(let id):
+            let stack = groups.lazy.flatMap(\.stacks).first { stack in
+                stack.copies.contains { $0.uuid == navigator.revealedID }
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            // Each card has its own toggle.
-            .selectionDisabled()
-        } header: {
-            if group.name == nil, nodes.isEmpty {
-                cardGridHeader
+            if !navigator.revealsInPlace || !isOnScreen(stack) {
+                reader.scrollTo(id, anchor: .center)
+            }
+            guard let stack, await cardPresenter.waitForSource(of: stack.id) else {
+                if !Task.isCancelled {
+                    navigator.didReveal()
+                }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            navigator.didReveal { [cardPresenter, prices] flight in
+                cardPresenter.receive(
+                    flight,
+                    for: stack.id,
+                    label: stack.details(with: prices, showsQuantity: true)
+                )
             }
         }
-        // Otherwise the section's rounded corners would cut off the cards in its corners.
-        .listSectionMargins(.horizontal, 0)
-        .listSectionSpacing(group.name == nil ? .default : .custom(8))
     }
 
-    private func selectedQuantity(of group: CardGroup) -> Int {
-        group.stacks.lazy.flatMap(\.copies).reduce(0) { $0 + (selection.cardQuantities[$1.id] ?? 0) }
+    /// Whether at least half of a stack is on screen, even if it's behind the bars.
+    private func isOnScreen(_ stack: CollectionCardStack?) -> Bool {
+        guard let stack, let stackFrame = cardPresenter.sourceFrame(of: stack.id) else { return false }
+        return frame.contains(CGPoint(x: stackFrame.midX, y: stackFrame.midY))
     }
 
     private var optionsMenu: some View {
@@ -400,23 +378,34 @@ struct CollectionNodeList: View {
                     navigator.sheet = .edit(parent)
                 }
             }
+            Button("Export", systemImage: "square.and.arrow.up") {
+                export = CollectionExport(
+                    of: place,
+                    nodes: nodes,
+                    cards: cards,
+                    sorting: sorting,
+                    grouping: grouping
+                )
+                isExporting = true
+            }
+            .disabled(isEmpty)
         }
     }
 
     private var addMenu: some View {
-        Menu("Add to Collection", systemImage: "plus") {
+        Menu("Add to \(place.library.name)", systemImage: "plus") {
             Button("Add Card", image: .card) {
-                navigator.sheet = .card(destination: parent)
+                navigator.sheet = .card(destination: place)
             }
             Divider()
-            ForEach(CollectionKind.allCases, id: \.self) { kind in
+            ForEach(place.library.kinds, id: \.self) { kind in
                 Button("Create \(kind.name)", systemImage: kind.systemImage) {
-                    navigator.sheet = .node(kind, parent: parent)
+                    navigator.sheet = .node(kind, place: place)
                 }
             }
             Divider()
             Button("Import", systemImage: "square.and.arrow.down") {
-                navigator.sheet = .manaBoxImport(destination: parent)
+                navigator.sheet = .fileImport(destination: place)
             }
         }
     }

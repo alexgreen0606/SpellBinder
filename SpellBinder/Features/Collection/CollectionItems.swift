@@ -26,10 +26,11 @@ struct CollectionItems: Identifiable {
         let kind = kinds.count == 1 && copies.isEmpty ? nodes[0].kind : nil
         let isOne = count == 1
         return switch kind {
-        case .location: isOne ? String(localized: "location") : String(localized: "locations")
+        case .group: isOne ? String(localized: "group") : String(localized: "groups")
         case .shelf: isOne ? String(localized: "shelf") : String(localized: "shelves")
         case .binder: isOne ? String(localized: "binder") : String(localized: "binders")
         case .box: isOne ? String(localized: "box") : String(localized: "boxes")
+        case .list: isOne ? String(localized: "list") : String(localized: "lists")
         // Different kinds, or one that only a newer version of the app knows.
         case nil: isOne ? String(localized: "item") : String(localized: "items")
         }

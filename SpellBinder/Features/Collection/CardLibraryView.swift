@@ -1,26 +1,36 @@
 import SwiftData
 import SwiftUI
 
-struct CollectionView: View {
+/// A tab with everything in a library.
+struct CardLibraryView: View {
     private struct RefreshID: Equatable {
         let cardCount: Int
         let isActive: Bool
     }
+
+    let library: CardLibrary
 
     @Environment(CollectionNavigator.self) private var navigator
     @Environment(CardPrices.self) private var prices
     @Environment(\.scenePhase) private var scenePhase
     @Query private var cards: [CollectionCard]
     // For the top level, which isn't a node that could store them.
-    @AppStorage("cardSorting") private var sorting = CardSorting()
-    @AppStorage("cardGrouping") private var grouping = CardGrouping.ungrouped
+    @AppStorage private var sorting: CardSorting
+    @AppStorage private var grouping: CardGrouping
+
+    init(_ library: CardLibrary) {
+        self.library = library
+        _cards = Query(filter: CollectionCard.isAnywhere(in: library))
+        _sorting = AppStorage(wrappedValue: CardSorting(), "cardSorting.\(library.rawValue)")
+        _grouping = AppStorage(wrappedValue: .ungrouped, "cardGrouping.\(library.rawValue)")
+    }
 
     var body: some View {
         @Bindable var navigator = navigator
-        NavigationStack(path: $navigator.path) {
-            CollectionNodeList(parent: nil, sorting: $sorting, grouping: $grouping)
+        NavigationStack(path: $navigator[pathIn: library]) {
+            CollectionNodeList(place: CardPlace(topLevelOf: library), sorting: $sorting, grouping: $grouping)
                 // Only names the back button. The list has its own titles.
-                .navigationTitle("Collection")
+                .navigationTitle(Text(library.name))
                 .toolbar(removing: .title)
                 .toolbarTitleDisplayMode(.inline)
                 .navigationDestination(for: CollectionNode.self) { node in
@@ -47,7 +57,7 @@ private struct CollectionNodePage: View {
         let sorting = node.cardSorting
         let grouping = node.cardGrouping
         CollectionNodeList(
-            parent: node,
+            place: CardPlace(inside: node),
             sorting: Binding {
                 sorting
             } set: { newSorting in
@@ -62,15 +72,21 @@ private struct CollectionNodePage: View {
                 try? modelContext.save()
             }
         )
+        // Names the back button of the next page. The toolbar shows a larger title instead.
         .navigationTitle(node.name)
         .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .title) {
+                PageTitle(node.name)
+            }
+        }
         // Keeps the title on the left, next to the back button.
         .toolbarRole(.editor)
     }
 }
 
 #Preview {
-    CollectionView()
+    CardLibraryView(.collection)
         .modelContainer(for: CollectionNode.self, inMemory: true)
         .environment(CardPrices())
         .environment(CollectionNavigator())

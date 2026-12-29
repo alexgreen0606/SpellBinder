@@ -41,10 +41,16 @@ struct CardSidesView: View {
     /// A sharper image of the front.
     var largeURL: URL?
     let back: CardBack?
+    /// Whether a card without a `back` shows the usual one. `nil` if it can't be turned to that.
+    var showsUsualBack: Bool?
     /// Whether to have the back ready before the card is turned around, with its sharper image.
     var preloadsBack = false
     /// Shown until the front is ready.
     var placeholder: Image?
+    /// Whether the front shimmers until then if there's no placeholder.
+    var shimmers = false
+    /// Whether there's an `EmptyCardSlot` behind it until either side is ready.
+    var isInSlot = false
     /// Called with the image of the front once it loads, and again with the sharper one if there is one.
     var onLoad: (Image) -> Void = { _ in }
     /// The same for the back.
@@ -53,10 +59,18 @@ struct CardSidesView: View {
     @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
 
     var body: some View {
-        let isFlipped = flippedCards?.contains(back) ?? false
+        let isFlipped = back == nil ? showsUsualBack ?? false : flippedCards?.contains(back) ?? false
         let backImage = flippedCards?.image(of: back)
         FlippableCard(isFlipped: isFlipped) {
-            CardImageView(name: name, url: url, largeURL: largeURL, placeholder: placeholder, onLoad: onLoad)
+            CardImageView(
+                name: name,
+                url: url,
+                largeURL: largeURL,
+                placeholder: placeholder,
+                shimmers: shimmers,
+                isInSlot: isInSlot,
+                onLoad: onLoad
+            )
         } back: {
             // Stays after the card is turned back, so that it can be seen turning.
             if let back, preloadsBack || isFlipped || backImage != nil {
@@ -64,11 +78,19 @@ struct CardSidesView: View {
                     name: name,
                     url: back.url,
                     largeURL: preloadsBack ? back.largeURL : nil,
-                    placeholder: backImage
+                    placeholder: backImage,
+                    isInSlot: isInSlot
                 ) { image in
                     flippedCards?.didLoad(image, of: back)
                     onBackLoad(image)
                 }
+            } else if back == nil, showsUsualBack != nil {
+                CardImageView(
+                    name: name,
+                    url: UsualCardBack.url,
+                    largeURL: UsualCardBack.largeURL,
+                    onLoad: onBackLoad
+                )
             }
         }
     }
@@ -76,7 +98,7 @@ struct CardSidesView: View {
 
 /// A card that turns around when `isFlipped` changes in an animation. Fades between the sides instead if the user
 /// prefers less motion.
-private struct FlippableCard<Front: View, Back: View>: View {
+struct FlippableCard<Front: View, Back: View>: View {
     let isFlipped: Bool
     @ViewBuilder let front: Front
     /// Has to have the same size as `front`. Can be empty if the card never flips.

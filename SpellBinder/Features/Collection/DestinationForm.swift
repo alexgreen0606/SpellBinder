@@ -4,21 +4,32 @@ import SwiftUI
 /// A sheet for choosing where to put something. Tapping a node chooses it and shows what's inside it, so the
 /// chosen place is always the one that's open.
 struct DestinationForm: View {
-    /// A node, or the top level of the collection if it's `nil`.
-    struct Place: Equatable {
-        let node: CollectionNode?
-    }
-
     private enum Category: CaseIterable {
         case collection
-        case deck
         case list
+        case deck
 
         var title: LocalizedStringKey {
             switch self {
             case .collection: "Collection"
-            case .deck: "Deck"
             case .list: "List"
+            case .deck: "Deck"
+            }
+        }
+
+        /// `nil` for the decks, which can't have cards yet.
+        var library: CardLibrary? {
+            switch self {
+            case .collection: .collection
+            case .list: .lists
+            case .deck: nil
+            }
+        }
+
+        init(_ library: CardLibrary) {
+            self = switch library {
+            case .collection: .collection
+            case .lists: .list
             }
         }
     }
@@ -32,30 +43,33 @@ struct DestinationForm: View {
     private static let barBottomPadding: CGFloat = 10
 
     private let title: LocalizedStringKey
-    /// Where the items are coming from, if they're already somewhere.
-    private let origin: DestinationChip?
+    /// What to show before the destination, if anything.
+    private let origin: DestinationOrigin?
     private let options: DestinationOptions
-    private let onConfirm: (CollectionNode?) -> Void
+    private let onConfirm: (CardPlace) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var category = Category.collection
-    /// The open node and the ones it's inside of. Empty at the top level.
-    @State private var path: [CollectionNode]
+    @State private var category: Category
+    /// The open node of each library and the ones it's inside of. Empty at the top level.
+    @State private var paths: [CardLibrary: [CollectionNode]]
     @State private var headerHeight: CGFloat = 0
     /// The height of the navigation bar, which the header goes below.
     @State private var barHeight: CGFloat = 0
 
     /// For something new. Starts with `destination` as the chosen place.
+    /// - Parameter origin: The items or what they're from, to show in the route to the destination.
     init(
         _ title: LocalizedStringKey,
-        destination: CollectionNode?,
-        onConfirm: @escaping (CollectionNode?) -> Void
+        origin: DestinationOrigin? = nil,
+        destination: CardPlace,
+        onConfirm: @escaping (CardPlace) -> Void
     ) {
         self.title = title
-        origin = nil
+        self.origin = origin
         self.onConfirm = onConfirm
         options = DestinationOptions()
-        _path = State(initialValue: destination?.path ?? [])
+        _category = State(initialValue: Category(destination.library))
+        _paths = State(initialValue: [destination.library: destination.path])
     }
 
     /// For items that are already somewhere. Starts with the closest place to `source` that has other places
@@ -63,13 +77,13 @@ struct DestinationForm: View {
     /// - Parameters:
     ///   - origin: Shows `source` in the route to the destination.
     ///   - source: Where the items are now, which can't be chosen.
-    ///   - excludedNodes: Nodes that can't be chosen, and neither can anything inside them.
+    ///   - excludedNodes: The nodes among the items, which can't go inside themselves or in another library.
     init(
         _ title: LocalizedStringKey,
-        origin: DestinationChip,
-        source: Place,
+        origin: DestinationOrigin,
+        source: CardPlace,
         excludedNodes: [CollectionNode],
-        onConfirm: @escaping (CollectionNode?) -> Void
+        onConfirm: @escaping (CardPlace) -> Void
     ) {
         self.title = title
         self.origin = origin
@@ -80,20 +94,35 @@ struct DestinationForm: View {
         while let node = start, !options.contains(anyOf: node.children) {
             start = node.parent
         }
-        _path = State(initialValue: start?.path ?? [])
+        _category = State(initialValue: Category(source.library))
+        _paths = State(initialValue: [source.library: CardPlace(start, in: source.library).path])
     }
 
     /// `nil` if the open place can't be chosen.
-    private var destination: Place? {
-        let place = Place(node: path.last)
-        return category == .collection && place != options.source ? place : nil
+    private var destination: CardPlace? {
+        guard let library = category.library, options.canUse(library) else { return nil }
+        let place = CardPlace(paths[library]?.last, in: library)
+        return place != options.source ? place : nil
+    }
+
+    private var path: Binding<[CollectionNode]> {
+        // Captures the library, so that a stack can't change the path of the one that replaces it.
+        Binding { [library = category.library] in
+            library.flatMap { paths[$0] } ?? []
+        } set: { [library = category.library] path in
+            if let library {
+                paths[library] = path
+            }
+        }
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: path) {
             page(for: nil)
                 .navigationDestination(for: CollectionNode.self, destination: page)
         }
+        // Each category has its own pages. Otherwise the open ones would slide away.
+        .id(category)
         // Outside of the pages, so that it stays in place while they slide.
         .overlay(alignment: .top) {
             header
@@ -139,13 +168,14 @@ struct DestinationForm: View {
 
     @ViewBuilder
     private func content(for node: CollectionNode?) -> some View {
-        switch category {
-        case .collection:
-            DestinationNodeList(parent: node, options: options)
-        case .deck:
+        if let library = category.library {
+            if options.canUse(library) {
+                DestinationNodeList(place: CardPlace(node, in: library), options: options)
+            } else {
+                unavailableView("Only Cards Can Go Here", systemImage: library.systemImage)
+            }
+        } else {
             unavailableView("Decks Coming Soon", systemImage: "square.stack")
-        case .list:
-            unavailableView("Lists Coming Soon", systemImage: "rectangle.grid.3x2")
         }
     }
 
@@ -197,7 +227,7 @@ struct DestinationForm: View {
         .padding(.vertical, 8)
     }
 
-    /// Where the items are going, after where they are now if they're already somewhere.
+    /// Where the items are going, after the items or where they're coming from.
     private var route: some View {
         HStack(spacing: 8) {
             origin
@@ -208,7 +238,7 @@ struct DestinationForm: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("to")
                 }
-                DestinationChip(place: destination.node)
+                DestinationChip(place: destination)
             }
         }
         // As tall as a chip with a subtitle, so that the picker doesn't move when there isn't one.
@@ -229,7 +259,7 @@ struct DestinationForm: View {
 
     private func confirm() {
         guard let destination else { return }
-        onConfirm(destination.node)
+        onConfirm(destination)
         dismiss()
     }
 }
@@ -237,8 +267,14 @@ struct DestinationForm: View {
 /// Decides which nodes can be opened and chosen.
 private struct DestinationOptions {
     /// Where the items already are, if they're anywhere.
-    var source: DestinationForm.Place?
+    var source: CardPlace?
+    /// The nodes among the items.
     var excludedNodes: [CollectionNode] = []
+
+    /// Each library has its own kinds of nodes, so only cards can go from one to another.
+    func canUse(_ library: CardLibrary) -> Bool {
+        excludedNodes.isEmpty || library == source?.library
+    }
 
     func contains(_ node: CollectionNode) -> Bool {
         guard !excludedNodes.contains(node) else { return false }
@@ -253,16 +289,16 @@ private struct DestinationOptions {
 
 /// The nodes that can be chosen inside another one, below its name and a button that goes back.
 private struct DestinationNodeList: View {
-    let parent: CollectionNode?
+    let place: CardPlace
     let options: DestinationOptions
 
     @Environment(\.dismiss) private var dismiss
     @Query private var nodes: [CollectionNode]
 
-    init(parent: CollectionNode?, options: DestinationOptions) {
-        self.parent = parent
+    init(place: CardPlace, options: DestinationOptions) {
+        self.place = place
         self.options = options
-        _nodes = Query(filter: CollectionNode.isChild(of: parent))
+        _nodes = Query(filter: CollectionNode.isDirectly(at: place))
     }
 
     var body: some View {
@@ -289,7 +325,7 @@ private struct DestinationNodeList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let parent {
+            if let node = place.node {
                 Button {
                     dismiss()
                 } label: {
@@ -297,7 +333,7 @@ private struct DestinationNodeList: View {
                         Image(systemName: "chevron.left")
                             .imageScale(.small)
                             .accessibilityHidden(true)
-                        Text(DestinationLabel.name(of: parent.parent))
+                        Text(node.place.name)
                     }
                     .font(.system(.subheadline, design: .rounded, weight: .heavy))
                     .contentShape(.rect)
@@ -306,28 +342,75 @@ private struct DestinationNodeList: View {
                 .foregroundStyle(.tint)
                 .accessibilityHint("Goes back")
             }
-            Text(DestinationLabel.name(of: parent))
+            Text(place.name)
         }
         .lineLimit(1)
     }
 }
 
+/// The start of the route to a destination.
+enum DestinationOrigin: View {
+    /// What the items are from.
+    case chip(DestinationChip)
+    /// The only item. `image` is shown until the card's own image loads.
+    case card(ScryfallClient.CardResult, image: Image?)
+
+    var body: some View {
+        switch self {
+        case .chip(let chip): chip
+        case .card(let card, let image): CardThumbnail(card: card, placeholder: image)
+        }
+    }
+}
+
+/// A small card in a glass case without a label.
+private struct CardThumbnail: View {
+    private static let cardWidth: CGFloat = 40
+    private static let padding: CGFloat = 4
+
+    let card: ScryfallClient.CardResult
+    /// Shown until the image of the card's front loads.
+    let placeholder: Image?
+
+    var body: some View {
+        CardSidesView(
+            name: card.printedName,
+            url: card.images?.normal,
+            back: card.back,
+            placeholder: placeholder
+        )
+        .background {
+            EmptyCardSlot()
+        }
+        .frame(width: Self.cardWidth, height: Self.cardWidth / CardShape.aspectRatio)
+        .padding(Self.padding)
+        // The corners follow the card's.
+        .glassBackground(
+            in: .rect(cornerRadius: Self.cardWidth * 0.05 + Self.padding),
+            isInteractive: false
+        )
+    }
+}
+
 /// A glass pill for one end of the route to a destination.
 struct DestinationChip: View {
+    enum Icon {
+        case symbol(String, color: Color)
+        case set(ScryfallClient.CardSet)
+    }
+
     /// The height with a subtitle.
     static let tallHeight: CGFloat = 46
 
     let title: String
     var subtitle: String?
-    let systemImage: String
-    let color: Color
+    let icon: Icon
+
+    @ScaledMetric(relativeTo: .callout) private var setIconSize = 20.0
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .symbolVariant(.fill)
-                .font(.system(.callout, design: .rounded, weight: .semibold))
-                .foregroundStyle(color)
+            iconView
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
@@ -345,36 +428,50 @@ struct DestinationChip: View {
         .frame(minHeight: subtitle == nil ? 40 : Self.tallHeight)
         .glassBackground(in: .capsule, isInteractive: false)
     }
+
+    @ViewBuilder
+    private var iconView: some View {
+        switch icon {
+        case .symbol(let systemImage, let color):
+            Image(systemName: systemImage)
+                .symbolVariant(.fill)
+                .font(.system(.callout, design: .rounded, weight: .semibold))
+                .foregroundStyle(color)
+        case .set(let set):
+            SetIcon(set: set)
+                .frame(width: setIconSize, height: setIconSize)
+                // The glass would dim it otherwise.
+                .foregroundStyle(Color(uiColor: .label))
+        }
+    }
 }
 
 extension DestinationChip {
-    /// Shows a node, or the top level of the collection if it's `nil`.
-    init(place node: CollectionNode?, subtitle: String? = nil) {
+    init(place: CardPlace, subtitle: String? = nil) {
         self.init(
-            title: DestinationLabel.name(of: node),
+            title: place.name,
             subtitle: subtitle,
-            systemImage: node?.systemImage ?? "books.vertical",
-            color: node?.color.color ?? .accentColor
+            icon: .symbol(place.systemImage, color: place.color)
         )
+    }
+
+    init(set: ScryfallClient.CardSet, subtitle: String? = nil) {
+        self.init(title: set.name, subtitle: subtitle, icon: .set(set))
     }
 }
 
-/// A place to put something: a node, or the top level of the collection if it's `nil`.
+/// The name of a place next to its icon.
 struct DestinationLabel: View {
-    let node: CollectionNode?
-
-    static func name(of node: CollectionNode?) -> String {
-        node?.name ?? String(localized: "Collection")
-    }
+    let place: CardPlace
 
     var body: some View {
-        if let node {
+        if let node = place.node {
             NodeLabel(node: node)
         } else {
             Label {
-                Text(Self.name(of: nil))
+                Text(place.name)
             } icon: {
-                Image(systemName: "books.vertical")
+                Image(systemName: place.systemImage)
                     .symbolVariant(.fill)
                     .foregroundStyle(.tint)
             }
@@ -382,14 +479,7 @@ struct DestinationLabel: View {
     }
 }
 
-private extension CollectionNode {
-    /// The nodes to go through to get to this one from the top level, ending with this one.
-    var path: [CollectionNode] {
-        (parent?.path ?? []) + [self]
-    }
-}
-
 #Preview {
-    DestinationForm("Destination", destination: nil) { _ in }
+    DestinationForm("Destination", destination: CardPlace(topLevelOf: .collection)) { _ in }
         .modelContainer(for: CollectionNode.self, inMemory: true)
 }

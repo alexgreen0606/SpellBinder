@@ -1,26 +1,13 @@
 import Foundation
 
-/// The cards in a CSV file from ManaBox, which can have a whole collection or a single binder.
+/// The cards in a CSV file from ManaBox that belong in one library. The file can have a whole collection, or a single
+/// binder or list, which doesn't say what it's called.
 nonisolated struct ManaBoxExport: Sendable {
-    /// Copies of one printing that are all kept in the same place.
-    struct Entry: Sendable {
-        let name: String
-        let setCode: String
-        let collectorNumber: String
-        /// The ID of the English printing, if there is one, no matter what language the card is in.
-        let scryfallID: UUID?
-        let finish: CardFinish
-        /// `nil` if the file doesn't say.
-        let language: CardLanguage?
-        let quantity: Int
-        /// `nil` in the export of a single binder, which doesn't say what it's called.
-        let binderName: String?
-    }
-
-    /// Why some of the cards in the file aren't in `entries`.
+    /// Why some of the cards in the file aren't in `archive`.
     enum Exclusion: CaseIterable, Sendable {
-        /// Lists and decks can have cards that aren't owned, or that are in a binder too.
-        case list, deck
+        /// Lists and decks can have cards that aren't owned, or that are in a binder too. The lists leave out the ones in
+        /// binders instead.
+        case binder, list, deck
         /// Would count as much as the real card.
         case proxy
         case missingQuantity
@@ -48,11 +35,13 @@ nonisolated struct ManaBoxExport: Sendable {
         ]
     }
 
-    private(set) var entries: [Entry] = []
+    /// Has a node for each binder or list, in the order that they first appear in the file. Cards that aren't in one are
+    /// right in its root.
+    let archive: CollectionArchive
     /// How many cards were left out for each reason.
     private(set) var excludedCounts: [Exclusion: Int] = [:]
 
-    init(_ data: Data) throws {
+    init(_ data: Data, for library: CardLibrary) throws {
         let rows = CSV.rows(in: data)
         // Goes by name, because the columns depend on ManaBox's version and on what was exported.
         let header = (rows.first ?? []).enumerated().map { index, name in
@@ -63,6 +52,14 @@ nonisolated struct ManaBoxExport: Sendable {
             throw ReadingError.wrongFormat
         }
 
+        var root = CollectionArchive.Node(
+            name: "",
+            kindName: library.importKind.rawValue,
+            colorName: NodeColor.blue.rawValue
+        )
+        var nodeIndices: [String: Int] = [:]
+        // Has to be the same for every card, so that they're sorted by name when they're sorted by date.
+        let date = Date.now
         for row in rows.dropFirst() {
             func value(_ column: Column) -> String {
                 guard let index = columns[column.rawValue], row.indices.contains(index) else { return "" }
@@ -74,7 +71,8 @@ nonisolated struct ManaBoxExport: Sendable {
                 continue
             }
             let exclusion: Exclusion? = switch value(.binderType).lowercased() {
-            case "list": .list
+            case "binder" where library == .lists: .binder
+            case "list" where library == .collection: .list
             case "deck": .deck
             default: value(.proxy).lowercased() == "true" ? .proxy : nil
             }
@@ -83,30 +81,46 @@ nonisolated struct ManaBoxExport: Sendable {
                 continue
             }
 
-            let binderName = value(.binderName)
-            entries.append(
-                Entry(
-                    name: value(.name),
-                    setCode: value(.setCode).lowercased(),
-                    collectorNumber: value(.collectorNumber),
-                    scryfallID: UUID(uuidString: value(.scryfallID)),
-                    // Anything else is "normal".
-                    finish: CardFinish(rawValue: value(.finish).lowercased()) ?? .regular,
-                    language: Self.language(for: value(.language)),
-                    quantity: quantity,
-                    binderName: binderName.isEmpty ? nil : binderName
-                )
+            let card = CollectionArchive.Card(
+                // The ID of the English printing, if there is one, no matter what language the card is in.
+                printingID: UUID(uuidString: value(.scryfallID)),
+                name: value(.name),
+                setCode: value(.setCode).lowercased(),
+                collectorNumber: value(.collectorNumber),
+                // Can also be "normal", which counts as regular.
+                finishName: value(.finish).lowercased(),
+                languageCode: Self.languageCode(for: value(.language)),
+                quantity: quantity,
+                dateAdded: date,
+                isFavorite: false
             )
+            let binderName = value(.binderName)
+            if binderName.isEmpty {
+                root.cards.append(card)
+            } else if let index = nodeIndices[binderName] {
+                root.children[index].cards.append(card)
+            } else {
+                nodeIndices[binderName] = root.children.count
+                root.children.append(
+                    CollectionArchive.Node(
+                        name: binderName,
+                        kindName: library.importedKind.rawValue,
+                        colorName: NodeColor.blue.rawValue,
+                        cards: [card]
+                    )
+                )
+            }
         }
+        archive = CollectionArchive(root: root, from: library)
     }
 
-    /// ManaBox uses the same codes as Scryfall, except for Chinese.
-    private static func language(for code: String) -> CardLanguage? {
+    /// ManaBox uses the same codes as Scryfall, except for Chinese. `nil` if the file doesn't say.
+    private static func languageCode(for code: String) -> String? {
         switch code.lowercased() {
         case "": nil
-        case "zh_cn": CardLanguage(code: "zhs")
-        case "zh_tw": CardLanguage(code: "zht")
-        case let code: CardLanguage(code: code)
+        case "zh_cn": "zhs"
+        case "zh_tw": "zht"
+        case let code: code
         }
     }
 }

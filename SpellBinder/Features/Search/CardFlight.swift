@@ -1,33 +1,60 @@
 import SwiftUI
 
-/// Moves a large card into its place in a sheet while the sheet opens, and fades out the backdrop that was behind
-/// it.
+/// Moves a card into its place in a sheet while the sheet slides in. If it's a large card, the backdrop that was behind it
+/// fades out on the way.
 ///
 /// They're in a window of their own on the way, because nothing else can be above both the sheet and the screen
 /// that opens it.
 @Observable
 final class CardFlight {
+    /// What the card looks like at the start.
+    enum Origin {
+        case largeCard
+        /// The label changes to the one in the sheet on the way. If it's `nil`, the card isn't in a case yet, and that appears.
+        case grid(label: GradedCardDetails?)
+    }
+
     /// While this is `true`, the card has to be hidden where it's going.
     private(set) var isFlying = false
-    /// The frame of the case to move to in global coordinates, once it's known.
+    /// Whether the backdrop is here now, instead of behind the `LargeCard`.
+    fileprivate private(set) var showsBackdrop = false
+    /// The frame of the case to move to in global coordinates, once it's known. That's where it is after the sheet has slid
+    /// in, even while that's still on its way.
     fileprivate private(set) var destination: CGRect?
+    /// What the card's label says there, if it isn't the one of its variant.
+    @ObservationIgnored fileprivate private(set) var destinationLabel: GradedCardDetails?
+    /// When the sheet started to slide in.
+    @ObservationIgnored private var sheetStart: ContinuousClock.Instant?
     /// Whether the card in the sheet is visible again, behind the copy.
     fileprivate private(set) var hasLanded = false
     /// Whether the copy is fading out, because the card's place never appeared.
     fileprivate private(set) var isCanceled = false
     @ObservationIgnored private var window: UIWindow?
+    /// The image of the card's front, if it had loaded. Keeps the card in the sheet from starting out blank.
+    @ObservationIgnored private(set) var image: Image?
 
-    /// How long the backdrop takes to fade in, while the one of the `CardCarousel` fades out. The two are in
-    /// different windows, which don't always update in the same frame, so switching right away can flash.
-    static let handoverDuration = 0.08
+    /// How long the copy of the card is there before it takes over the backdrop. A new window takes a few frames to
+    /// appear, and the backdrop would flash if it wasn't there yet.
+    static let handoverDuration = 0.1
+    /// The same for a card without a backdrop. Nobody notices if the original is still there for a moment, because the
+    /// copy is right on top of it.
+    static let gridHandoverDuration = 0.05
+    /// How long a sheet takes to slide in and stop completely.
+    private static let sheetDuration = Duration.seconds(0.6)
 
-    /// Takes the place of a `CardCarousel`, with a copy of its card that stays put until it knows where to land.
-    func start(_ card: ExpandedCard) {
+    /// Covers a card with a copy that stays put until it knows where to land.
+    func start(_ card: ExpandedCard, from origin: Origin = .largeCard) {
         end()
         guard let scene = card.scene else { return }
         isFlying = true
+        image = card.image
 
-        let controller = UIHostingController(rootView: FlyingCard(flight: self, card: card))
+        let controller: UIViewController = switch origin {
+        case .largeCard:
+            UIHostingController(rootView: FlyingCard(flight: self, card: card))
+        case .grid(let label):
+            UIHostingController(rootView: FlyingGridCard(flight: self, card: card, label: label))
+        }
         controller.view.backgroundColor = .clear
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .normal + 1
@@ -51,17 +78,40 @@ final class CardFlight {
         }
     }
 
-    /// Moves the card to its place. Can be called again if that moves while the card is on its way.
-    func land(at frame: CGRect) {
+    /// Shows the backdrop behind the copy. The one of the `LargeCard` has to disappear in the same update.
+    func takeOverBackdrop() {
+        showsBackdrop = isFlying
+    }
+
+    /// Moves the card to its place. Call this as soon as the sheet appears or starts to close, so that both move together.
+    /// Can be called again if the place moves while the card is on its way. Only a card from a grid can change to `label`.
+    func land(at frame: CGRect, label: GradedCardDetails? = nil) {
         guard isFlying, frame.width > 0 else { return }
+        destinationLabel = label ?? destinationLabel
+        if sheetStart == nil {
+            sheetStart = .now
+        }
         destination = frame
+    }
+
+    /// Shows the card in its place, unless that has moved away from `frame` in the meantime.
+    ///
+    /// The card in the sheet moves along with it, so it wouldn't line up with the copy before the sheet stops.
+    fileprivate func finishLanding(at frame: CGRect) {
+        guard let window, let sheetStart else { return }
+        Task { [weak self] in
+            try? await Task.sleep(until: sheetStart + Self.sheetDuration)
+            if self?.window === window, self?.destination == frame {
+                self?.replaceCopy()
+            }
+        }
     }
 
     /// Shows the card in its place, then removes the copy.
     ///
     /// The two are in different windows, which don't always update in the same frame. So the copy stays for a
-    /// moment, or the card would sometimes flash. It has no glass by then, because that would blur the card.
-    fileprivate func finishLanding() {
+    /// moment, or the card would sometimes flash. A large one has no glass by then, because that would blur the card.
+    private func replaceCopy() {
         guard isFlying, let window else { return }
         hasLanded = true
         isFlying = false
@@ -85,7 +135,10 @@ final class CardFlight {
         isFlying = false
         hasLanded = false
         isCanceled = false
+        showsBackdrop = false
         destination = nil
+        destinationLabel = nil
+        sheetStart = nil
         window?.isHidden = true
         window = nil
     }
@@ -98,7 +151,6 @@ private struct FlyingCard: View {
 
     @State private var frame: CGRect
     @State private var isLarge = true
-    @State private var showsBackdrop = false
 
     init(flight: CardFlight, card: ExpandedCard) {
         self.flight = flight
@@ -118,32 +170,29 @@ private struct FlyingCard: View {
     var body: some View {
         LargeGradedCard(
             details: details,
+            smallDetails: card.landsAsVariant ? card.item.variantDetails : nil,
             width: card.frame.width,
             smallWidth: flight.destination?.width,
             isZoomed: isLarge,
             hasGlass: !flight.hasLanded
         ) {
-            if let image = card.isFlipped ? card.backImage : card.image {
-                // An image that loads on the way wouldn't shrink along with the case.
-                image.resizable()
-                    .aspectRatio(CardShape.aspectRatio, contentMode: .fit)
-                    .clipShape(CardShape())
-            } else {
-                CardImageView(name: card.item.name, url: card.isFlipped ? card.item.back?.url : card.item.url)
+            FlippableCard(isFlipped: isLarge && card.showsUsualBack) {
+                FlyingCardImage(card: card)
+            } back: {
+                if card.showsUsualBack {
+                    FlyingCardImage(card: card, showsUsualBack: true)
+                }
             }
         }
-        // The same limit as in the carousel.
+        // The same limit as in `LargeCard`.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        // Its glass would be too light without the backdrop behind it. Not fully hidden, so that it's ready to appear.
+        .opacity(flight.showsBackdrop ? 1 : 0.01)
         .scaleEffect(frame.width / card.frame.width)
         .position(x: frame.midX, y: frame.midY)
         .background {
-            CardCarouselBackdrop()
-                .opacity(isLarge && showsBackdrop ? 1 : 0)
-        }
-        .onAppear {
-            withAnimation(.linear(duration: CardFlight.handoverDuration)) {
-                showsBackdrop = true
-            }
+            LargeCardBackdrop()
+                .opacity(isLarge && flight.showsBackdrop ? 1 : 0)
         }
         .ignoresSafeArea()
         .opacity(flight.isCanceled ? 0 : 1)
@@ -154,12 +203,73 @@ private struct FlyingCard: View {
                 frame = destination
                 isLarge = false
             } completion: {
-                // Its place may have moved in the meantime, and the card with it.
-                if flight.destination == destination {
-                    flight.finishLanding()
-                }
+                flight.finishLanding(at: destination)
             }
         }
+    }
+}
+
+/// A card from a grid that changes to the size of the one in the sheet on its way there. Its case appears if it didn't have
+/// one yet.
+private struct FlyingGridCard: View {
+    let flight: CardFlight
+    let card: ExpandedCard
+
+    @State private var frame: CGRect
+    @State private var isInCase: Bool
+    @State private var label: GradedCardDetails
+
+    init(flight: CardFlight, card: ExpandedCard, label: GradedCardDetails?) {
+        self.flight = flight
+        self.card = card
+        _frame = State(
+            initialValue: label == nil ? MovingCard<FlyingCardImage>.frame(around: card.frame) : card.frame
+        )
+        _isInCase = State(initialValue: label != nil)
+        _label = State(initialValue: label ?? card.item.variantDetails)
+    }
+
+    var body: some View {
+        MovingCard(details: label, isInCase: isInCase, frame: frame) {
+            FlyingCardImage(card: card)
+        }
+        .ignoresSafeArea()
+        .opacity(flight.isCanceled ? 0 : 1)
+        .accessibilityHidden(true)
+        .onChange(of: flight.destination) { _, destination in
+            guard let destination else { return }
+            withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
+                frame = destination
+                isInCase = true
+                label = flight.destinationLabel ?? card.item.variantDetails
+            } completion: {
+                flight.finishLanding(at: destination)
+            }
+        }
+    }
+}
+
+private struct FlyingCardImage: View {
+    let card: ExpandedCard
+    /// Whether this is the back that most cards have, instead of the side that the card shows in the sheet.
+    var showsUsualBack = false
+
+    var body: some View {
+        if let image = showsUsualBack || card.isFlipped ? card.backImage : card.image {
+            // An image that loads on the way wouldn't change its size along with the case.
+            image.resizable()
+                .aspectRatio(CardShape.aspectRatio, contentMode: .fit)
+                .clipShape(CardShape())
+        } else {
+            CardImageView(name: card.item.name, url: url)
+        }
+    }
+
+    private var url: URL? {
+        if showsUsualBack {
+            return UsualCardBack.url
+        }
+        return card.isFlipped ? card.item.back?.url : card.item.url
     }
 }
 

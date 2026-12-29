@@ -6,8 +6,7 @@ struct CardSearchResults: View {
     let query: CardSearch.Query
     /// The card to leave a gap for while it's shown elsewhere.
     var hiddenCardID: UUID?
-    /// Called with a card and the pages that it's in, which can go on to load more.
-    let onSelect: (TappedCard, CardPages) -> Void
+    let onSelect: (TappedCard) -> Void
     /// Called with a card and its new frame in global coordinates whenever it moves.
     var onMove: (ScryfallClient.CardResult, CGRect) -> Void = { _, _ in }
 
@@ -41,6 +40,8 @@ struct CardSearchResults: View {
             CardGrid(
                 firstPage: results.firstPage,
                 hiddenCardID: hiddenCardID,
+                // Each result stands for a card in general. Which printing Scryfall picks for that doesn't mean anything.
+                showsVariants: false,
                 onSelect: onSelect,
                 onMove: onMove
             )
@@ -54,13 +55,14 @@ struct CardSearchResults: View {
     }
 }
 
-/// Says that cards couldn't be loaded, with a button to try again.
+/// Says that cards or something else couldn't be loaded, with a button to try again.
 struct LoadFailedView: View {
+    var title: LocalizedStringKey = "Couldn’t Load Cards"
     let retry: () async -> Void
 
     var body: some View {
         ContentUnavailableView {
-            Label("Couldn’t Load Cards", systemImage: "wifi.exclamationmark")
+            Label(title, systemImage: "wifi.exclamationmark")
         } description: {
             Text("Check your connection and try again.")
         } actions: {

@@ -6,14 +6,12 @@ struct SearchView: View {
     /// colorless cards.
     private static let isColorFilterEnabled = false
 
-    @Environment(CollectionNavigator.self) private var navigator
     @State private var category = SearchCategory.cards
     @State private var searchText = ""
     @State private var selectedColors = Set(ManaColor.allCases)
     @State private var search = CardSearch()
+    @State private var setSearch = SetSearch()
     @State private var cardPresenter = CardPresenter()
-    /// The results that the large card is in. They stay the same if the search changes behind it.
-    @State private var openPages: CardPages?
     @FocusState private var isSearchFocused: Bool
 
     private var query: CardSearch.Query {
@@ -33,6 +31,9 @@ struct SearchView: View {
                 .autocorrectionDisabled()
                 // Without this, an empty large title leaves a gap above the content.
                 .toolbarTitleDisplayMode(.inline)
+                .navigationDestination(for: ScryfallClient.CardSet.self) { set in
+                    SetPage(set: set)
+                }
                 .toolbar {
                     ToolbarItem(placement: .principal) {
                         categoryPicker
@@ -44,40 +45,7 @@ struct SearchView: View {
                     }
                 }
         }
-        // Captures the pages, because the large card would only see the first ones otherwise.
-        .cardCarousel(cardPresenter, actions: CardCarouselActions(onAdd: add)) { [openPages] in
-            (openPages?.cards ?? []).enumerated().map { index, card in
-                var item = CardCarouselItem(card)
-                item.column = index % CardGrid.columns.count
-                return item
-            }
-        } onShow: { [openPages] cardID in
-            // Loads more results before the user swipes to the last one.
-            if let openPages, openPages.cards.suffix(10).contains(where: { $0.id == cardID }) {
-                Task { await openPages.loadMore() }
-            }
-        } footer: { [openPages] in
-            if let openPages, openPages.didFailToLoadMore {
-                VStack(spacing: 12) {
-                    Text("Couldn’t load more cards.")
-                    Button("Try Again") {
-                        Task { await openPages.loadMore() }
-                    }
-                }
-                .padding()
-                .foregroundStyle(.white)
-            }
-        }
-    }
-
-    /// Opens the sheet for adding a card in place of the large one.
-    private func add(_ expandedCard: ExpandedCard, flight: CardFlight) {
-        guard let card = openPages?.cards.first(where: { $0.id == expandedCard.item.id }) else { return }
-        navigator.sheet = .card(
-            destination: nil,
-            card: TappedCard(card: card, frame: .zero, image: expandedCard.image),
-            flight: flight
-        )
+        .cardDetails(cardPresenter)
     }
 
     private var categoryPicker: some View {
@@ -99,15 +67,18 @@ struct SearchView: View {
             CardSearchResults(
                 search: search,
                 query: query
-            ) { tappedCard, pages in
+            ) { tappedCard in
                 isSearchFocused = false
-                openPages = pages
-                cardPresenter.open(tappedCard.id, image: tappedCard.image)
+                cardPresenter.openDetails(
+                    of: LargeCardItem(tappedCard.card),
+                    image: tappedCard.image,
+                    label: nil
+                )
             }
             // Keeps the first row away from the picker above it.
-            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.top, CardGrid.topMargin, for: .scrollContent)
         case .sets:
-            ContentUnavailableView("Set Search Coming Soon", systemImage: "rectangle.stack")
+            SetSearchResults(search: setSearch, text: searchText)
         case .decks:
             ContentUnavailableView("Deck Search Coming Soon", systemImage: "square.stack")
         }

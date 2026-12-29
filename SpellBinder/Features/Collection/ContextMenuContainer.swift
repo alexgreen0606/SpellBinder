@@ -10,9 +10,30 @@ struct ContextMenuContainer<Content: View, Outline: Shape>: UIViewControllerRepr
     let outline: Outline
     /// Whether holding the content does anything.
     var isEnabled = true
+    /// How tall the content is at a width. Has to be exact. Measuring every card instead slows down scrolling.
+    let height: (CGFloat) -> CGFloat
     /// Made again every time it opens.
     let menu: () -> UIMenu
     @ViewBuilder let content: Content
+
+    // Only reading these from the context doesn't update the content when they change.
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    init(
+        outline: Outline,
+        isEnabled: Bool = true,
+        height: @escaping (CGFloat) -> CGFloat,
+        menu: @escaping () -> UIMenu,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.outline = outline
+        self.isEnabled = isEnabled
+        self.height = height
+        self.menu = menu
+        self.content = content()
+    }
 
     func makeCoordinator() -> ContextMenuCoordinator {
         ContextMenuCoordinator()
@@ -41,19 +62,27 @@ struct ContextMenuContainer<Content: View, Outline: Shape>: UIViewControllerRepr
         uiViewController controller: UIHostingController<AnyView>,
         context: Context
     ) -> CGSize? {
-        controller.sizeThatFits(
-            in: proposal.replacingUnspecifiedDimensions(by: UIView.layoutFittingExpandedSize)
-        )
+        // The width can be infinite while a stack finds out how much space each of its views needs.
+        let maxSize = UIView.layoutFittingExpandedSize
+        let width = min(proposal.replacingUnspecifiedDimensions(by: maxSize).width, maxSize.width)
+        // Rounds up to whole pixels, like the controller does. Leaves out differences that only come from calculating.
+        let scale = context.environment.displayScale
+        return CGSize(width: width, height: (height(width) * scale - 0.001).rounded(.up) / scale)
     }
 
     private func rootView(in context: Context) -> AnyView {
-        AnyView(
+        var environment = context.environment
+        environment.colorScheme = colorScheme
+        environment.legibilityWeight = legibilityWeight
+        // Can't be set, but still has to update the content.
+        _ = colorSchemeContrast
+        return AnyView(
             content
                 // Keeps the content's size while a list animates its row to a new height, which would
                 // squeeze it otherwise.
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 0, alignment: .top)
-                .environment(\.self, context.environment)
+                .environment(\.self, environment)
         )
     }
 }

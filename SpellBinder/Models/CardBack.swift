@@ -8,6 +8,17 @@ struct CardBack {
     let largeURL: URL?
 }
 
+/// Scryfall's pictures of the back that most cards have.
+nonisolated enum UsualCardBack {
+    static let url = url(size: "normal")
+    /// A sharper version.
+    static let largeURL = url(size: "large")
+
+    private static func url(size: String) -> URL {
+        URL(string: "https://backs.scryfall.io/\(size)/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.jpg")!
+    }
+}
+
 extension ScryfallClient.CardResult {
     /// `nil` if it's the same as on most cards.
     var back: CardBack? {

@@ -9,11 +9,18 @@ struct CardImageView: View {
     var largeURL: URL?
     /// Shown until the image at `url` is ready.
     var placeholder: Image?
+    /// Whether it shimmers until then if there's no placeholder, instead of leaving its space empty.
+    var shimmers = false
+    /// Whether there's an `EmptyCardSlot` behind it until then.
+    var isInSlot = false
     /// Called with the image once it loads, and again with the sharper one if there is one.
     var onLoad: (Image) -> Void = { _ in }
 
     var body: some View {
-        AsyncImage(url: url) { phase in
+        AsyncImage(
+            url: url,
+            transaction: Transaction(animation: shimmers && placeholder == nil ? .easeOut(duration: 0.2) : nil)
+        ) { phase in
             if let image = phase.image {
                 image.resizable()
                     .onAppear { onLoad(image) }
@@ -26,8 +33,14 @@ struct CardImageView: View {
                             .multilineTextAlignment(.center)
                             .padding(4)
                     }
+                    .background { slot }
             } else if let placeholder {
                 placeholder.resizable()
+            } else if shimmers {
+                Shimmer()
+                    .background { slot }
+            } else if isInSlot {
+                EmptyCardSlot()
             } else {
                 Color.clear
             }
@@ -49,14 +62,21 @@ struct CardImageView: View {
         .accessibilityLabel(name)
         .accessibilityAddTraits(.isImage)
     }
+
+    @ViewBuilder
+    private var slot: some View {
+        if isInSlot {
+            EmptyCardSlot()
+        }
+    }
 }
 
 /// A Magic card's outline, with corners that scale with the card's size.
-struct CardShape: Shape {
+nonisolated struct CardShape: Shape {
     /// Magic cards measure 63 × 88 mm.
-    nonisolated static let aspectRatio: CGFloat = 63 / 88
+    static let aspectRatio: CGFloat = 63 / 88
 
-    nonisolated func path(in rect: CGRect) -> Path {
+    func path(in rect: CGRect) -> Path {
         Path(roundedRect: rect, cornerRadius: rect.width * 0.05)
     }
 }

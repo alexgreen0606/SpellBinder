@@ -178,12 +178,13 @@ nonisolated enum ScryfallClient {
         )
     }
 
-    /// All of a card's printings, newest first. Calls `onPageLoad` with each page of them as it loads.
+    /// All of a card's printings, newest first. Calls `onPageLoad` with each page of them as it loads, and waits for that
+    /// before loading the next one.
     @concurrent
     @discardableResult
     static func allPrintings(
         oracleID: UUID,
-        onPageLoad: @MainActor @Sendable ([CardResult]) -> Void = { _ in }
+        onPageLoad: @MainActor @Sendable ([CardResult]) async -> Void = { _ in }
     ) async throws -> [CardResult] {
         let query = "oracleid:\(oracleID.uuidString.lowercased())"
         var page = try await page(at: searchURL(query: query, order: "released", unique: "prints"))
@@ -219,10 +220,7 @@ nonisolated enum ScryfallClient {
         let publishedAt: String
         let comment: String
 
-        /// Midnight on the day that it came out, in the user's time zone so that it shows as the same day.
-        var date: Date? {
-            try? Date(publishedAt, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
-        }
+        var date: Date? { ScryfallClient.date(from: publishedAt) }
     }
 
     /// The rulings for a card, which are the same for each of its printings.
@@ -235,6 +233,52 @@ nonisolated enum ScryfallClient {
         let url = URL(string: "https://api.scryfall.com/cards")!
             .appending(components: printingID.uuidString.lowercased(), "rulings")
         return try await load(RulingList.self, for: URLRequest(url: url))?.data ?? []
+    }
+
+    /// A group of cards that came out together. Tokens, promos, and so on have sets of their own.
+    struct CardSet: Decodable, Identifiable, Hashable, Sendable {
+        let id: UUID
+        let code: String
+        let name: String
+        /// Like `2018-06-08`.
+        let releasedAt: String?
+        let cardCount: Int
+        /// The code of the main set, for ones that go with another.
+        let parentSetCode: String?
+        /// An SVG file.
+        let iconSvgUri: URL
+
+        var releaseDate: Date? { releasedAt.flatMap(ScryfallClient.date) }
+    }
+
+    /// Every set, including ones that aren't out yet. Newest first.
+    @concurrent
+    static func allSets() async throws -> [CardSet] {
+        struct SetList: Decodable {
+            let data: [CardSet]
+        }
+
+        let url = URL(string: "https://api.scryfall.com/sets")!
+        guard let list = try await load(SetList.self, for: URLRequest(url: url)) else {
+            throw URLError(.badServerResponse)
+        }
+        return list.data
+    }
+
+    /// Where to load the first page of a set's cards from, by collector number. Includes tokens and everything else that
+    /// searches usually leave out.
+    static func cardsURL(of set: CardSet) -> URL {
+        searchURL(query: "set:\"\(set.code)\"", order: "set", unique: "prints").appending(queryItems: [
+            URLQueryItem(name: "include_extras", value: "true"),
+            URLQueryItem(name: "include_variations", value: "true"),
+        ])
+    }
+
+    /// The icon of a set. `nil` if there's something wrong with the file.
+    @concurrent
+    static func icon(of set: CardSet) async throws -> SVGIcon? {
+        let (data, _) = try await session.data(from: set.iconSvgUri)
+        return SVGIcon(data)
     }
 
     /// What to look up one printing by.
@@ -335,8 +379,13 @@ nonisolated enum ScryfallClient {
         return "(\(terms.joined(separator: " or ")))"
     }
 
+    /// Midnight on a day like `2018-06-08`, in the user's time zone so that it shows as the same day.
+    private static func date(from day: String) -> Date? {
+        try? Date(day, strategy: Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+    }
+
     /// Splits a name into plain words so punctuation is never read as Scryfall search syntax.
-    private static func searchWords(in name: String) -> [String] {
+    static func searchWords(in name: String) -> [String] {
         name.lowercased()
             .filter { $0 != "'" && $0 != "’" }
             .split { !$0.isLetter && !$0.isNumber }

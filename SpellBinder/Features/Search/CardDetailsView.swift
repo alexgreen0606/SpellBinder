@@ -6,15 +6,25 @@ import SwiftUI
 ///
 /// Loads every printing when it appears, along with anything else that wasn't already known.
 struct CardDetailsView: View {
+    /// A card that's being added to something.
+    private struct Addition: Identifiable {
+        let card: TappedCard
+        let flight: CardFlight
+
+        var id: UUID { card.id }
+    }
+
     /// The space on both sides of the sections.
     private static let margin: CGFloat = 16
 
     /// The printing that the sheet was opened from.
-    let item: CardCarouselItem
+    let item: LargeCardItem
     /// That printing's image, if it has loaded.
     let image: Image?
     /// Brings that printing to its place among the variants.
     let flight: CardFlight
+    /// Whether there's a button to add the card to something.
+    let allowsAdding: Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(CardPrices.self) private var prices
@@ -22,26 +32,31 @@ struct CardDetailsView: View {
     /// Every copy of any printing that the user owns.
     @Query private var ownedCards: [CollectionCard]
     /// The printings that have loaded, in Scryfall's order: newest first.
-    @State private var printings: [CardCarouselItem] = []
+    @State private var printings: [LargeCardItem] = []
+    /// What the printings have in common, once the first ones have loaded.
+    @State private var loadedFacts: CardFacts?
     @State private var didFailToLoadPrintings = false
     /// The variant that's shown next to the grid of all of them. Starts with `item`.
     @State private var selectedID: UUID
     /// Shows a variant large. Its details are already open.
     @State private var cardPresenter = CardPresenter(showsDetailsButton: false)
     @State private var gridPresenter = CardVariantGridPresenter()
+    @State private var addition: Addition?
 
-    init(item: CardCarouselItem, image: Image?, flight: CardFlight) {
+    init(item: LargeCardItem, image: Image?, flight: CardFlight, allowsAdding: Bool) {
+        let item = item.asVariant
         self.item = item
         self.image = image
         self.flight = flight
+        self.allowsAdding = allowsAdding
         _selectedID = State(initialValue: item.id)
-        _ownedCards = Query(filter: CollectionCard.isPrinting(of: item.summary.oracleID))
+        _ownedCards = Query(filter: CollectionCard.isPrinting(of: item.summary.oracleID, in: .collection))
     }
 
     private var summary: CardSummary { item.summary }
 
     /// `nil` until they load. They're the same for every printing.
-    private var facts: CardFacts? { summary.facts ?? printings.first?.summary.facts }
+    private var facts: CardFacts? { summary.facts ?? loadedFacts }
 
     var body: some View {
         let variants = variants
@@ -72,6 +87,12 @@ struct CardDetailsView: View {
                     ToolbarItem(placement: .largeSubtitle) {
                         largeSubtitle
                     }
+                    if allowsAdding {
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
+                        ToolbarItem(placement: .bottomBar) {
+                            addButton(selection)
+                        }
+                    }
                 }
             }
             // Makes the small title easier to read than the soft style does. Also for the pages that this opens.
@@ -80,7 +101,17 @@ struct CardDetailsView: View {
             .presentationDragIndicator(.visible)
             .cardVariantGrid(gridPresenter, variants: variants, selection: $selectedID, width: contentWidth)
         }
-        .cardCarousel(cardPresenter) { [selection] }
+        .largeCard(cardPresenter) { _ in selection }
+        // Not one of the navigator's sheets, because those can't open in front of this one.
+        .sheet(item: $addition) { addition in
+            AddCardView(
+                destination: CardPlace(topLevelOf: .collection),
+                card: addition.card,
+                flight: addition.flight,
+                // Closes both sheets at once.
+                onClose: { dismiss() }
+            )
+        }
         .task {
             await loadPrintings()
         }
@@ -92,15 +123,45 @@ struct CardDetailsView: View {
         do {
             // Basic lands have enough printings to take a while, so this shows the ones that are ready.
             try await ScryfallClient.allPrintings(oracleID: oracleID) { page in
+                // Right away, because the text decides where the card has to land.
+                loadedFacts = loadedFacts ?? page.first?.facts
+                // The grid takes long enough to appear that the card would get stuck on its way.
+                await flight.waitUntilEnd()
+                guard !Task.isCancelled else { return }
                 // Some have already loaded if this is another try.
                 let loadedIDs = Set(printings.map(\.id))
                 withAnimation(.easeOut(duration: 0.2)) {
-                    printings += page.filter { !loadedIDs.contains($0.id) }.map { CardCarouselItem($0) }
+                    printings += page.filter { !loadedIDs.contains($0.id) }.map { LargeCardItem($0) }
                 }
             }
         } catch {
             guard !Task.isCancelled else { return }
-            didFailToLoadPrintings = true
+            withAnimation(.easeOut(duration: 0.2)) {
+                didFailToLoadPrintings = true
+            }
+        }
+    }
+
+    // MARK: - Adding
+
+    /// Opens the sheet for adding the card, which starts with all of its variants.
+    private func addButton(_ selection: LargeCardItem) -> some View {
+        // The user's own cards need to load first.
+        let printing = selection.printing
+        return Button("Add Card", systemImage: "plus") {
+            if let printing {
+                add(printing, selection: selection)
+            }
+        }
+        // Filled with the accent color, like the buttons that confirm a sheet.
+        .buttonStyle(.glassProminent)
+        .disabled(printing == nil)
+    }
+
+    private func add(_ printing: ScryfallClient.CardResult, selection: LargeCardItem) {
+        let image = gridPresenter.images[selection.id] ?? (selection.id == item.id ? image : nil)
+        cardPresenter.fly(selection, image: image, label: selection.details) { _, flight in
+            addition = Addition(card: TappedCard(card: printing, frame: .zero, image: image), flight: flight)
         }
     }
 
@@ -115,17 +176,27 @@ struct CardDetailsView: View {
     /// Turns into the toolbar's small title when it scrolls away. Unlike the usual one, it has several lines if the
     /// name is long.
     private var largeTitle: some View {
-        NameAndCost {
-            Text(name)
-                .font(.system(.title, design: .rounded, weight: .heavy))
-        } cost: {
-            // If there are several sides, each has its own cost next to its name.
-            if let faces = facts?.faces, faces.count == 1, let manaCost = faces[0].manaCost, !manaCost.isEmpty {
-                SymbolText(manaCost, style: .titleCost)
+        VStack(spacing: 0) {
+            if let titleCost {
+                SymbolText(titleCost, style: .titleCost)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            // Looks like a `PageTitle`, but grows with the user's text size, because there's room for that here.
+            Text(name)
+                .font(.system(.title, design: .rounded, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         // Moves it up into the space for buttons, because there are none.
-        .padding(.top, -24)
+        .padding(.top, titleCost == nil ? -24 : -34)
+    }
+
+    /// What the card costs. `nil` if it's free or has several sides, because each of those has its own cost next to its
+    /// name.
+    private var titleCost: String? {
+        guard let faces = facts?.faces, faces.count == 1, let manaCost = faces[0].manaCost else { return nil }
+        return manaCost.isEmpty ? nil : manaCost
     }
 
     private var largeSubtitle: some View {
@@ -135,6 +206,8 @@ struct CardDetailsView: View {
             .redacted(reason: typeLine.isEmpty ? .placeholder : [])
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Moves it closer to the title than the toolbar does.
+            .padding(.top, -6)
             .padding(.bottom, 8)
     }
 
@@ -222,21 +295,13 @@ struct CardDetailsView: View {
 
     /// Every printing that has loaded, the one that the sheet was opened from, and any others that the user owns,
     /// newest first.
-    private var variants: [CardCarouselItem] {
-        // Keeps the finish and language that it was opened with.
-        var openedVariant = item
-        openedVariant.details.quantity = 1
-
-        // The user's own copies replace the same printings from Scryfall, because they can have another finish.
-        var ownIDs = Set([summary.printingID])
-        let ownVariants = [openedVariant] + ownedCards
-            .filter { $0.printingID != nil && ownIDs.insert($0.printingID).inserted }
-            .map { CollectionCardStack($0).carouselItem(with: prices) }
-        var ownVariantsByID = Dictionary(grouping: ownVariants, by: \.summary.printingID).compactMapValues(\.first)
-        var variants = printings.map { ownVariantsByID.removeValue(forKey: $0.summary.printingID) ?? $0 }
-
+    private var variants: [LargeCardItem] {
+        var variants = printings
         // The rest haven't loaded yet, or Scryfall left them out.
-        for variant in ownVariantsByID.values.sorted(by: { Self.isOrderedBefore($0, $1) }) {
+        var ids = Set(printings.map(\.id))
+        let ownVariants = ownedCards.map { CollectionCardStack($0).largeCardItem(with: prices).asVariant }
+        let missingVariants = ([item] + ownVariants).filter { ids.insert($0.id).inserted }
+        for variant in missingVariants.sorted(by: { Self.isOrderedBefore($0, $1) }) {
             let date = variant.summary.releaseDate ?? ""
             let index = variants.firstIndex { ($0.summary.releaseDate ?? "") < date }
             variants.insert(variant, at: index ?? variants.endIndex)
@@ -245,21 +310,28 @@ struct CardDetailsView: View {
     }
 
     /// Newest first. Keeps the ones that came out together in the same order.
-    private static func isOrderedBefore(_ first: CardCarouselItem, _ second: CardCarouselItem) -> Bool {
+    private static func isOrderedBefore(_ first: LargeCardItem, _ second: LargeCardItem) -> Bool {
         let dates = (first.summary.releaseDate ?? "", second.summary.releaseDate ?? "")
         guard dates.0 == dates.1 else { return dates.0 > dates.1 }
         let numbers = [first, second].map { "\($0.details.setCode) \($0.details.collectorNumber)" }
         return numbers[0].localizedStandardCompare(numbers[1]) == .orderedAscending
     }
 
+    /// Only until the first ones are there. The rest go below those.
+    private var areVariantsLoading: Bool {
+        // Without an ID, nothing can load.
+        printings.isEmpty && !didFailToLoadPrintings && summary.oracleID != nil
+    }
+
     private func variantsSection(
-        _ variants: [CardCarouselItem],
-        selection: CardCarouselItem,
+        _ variants: [LargeCardItem],
+        selection: LargeCardItem,
         width: CGFloat
     ) -> some View {
         Section {
             CardVariantsView(
                 variants: variants,
+                isLoading: areVariantsLoading,
                 selection: selection,
                 width: width,
                 placeholder: selection.id == item.id ? image : nil,
@@ -341,7 +413,7 @@ struct CardDetailsView: View {
 
     /// The pages about the selected variant, or about any other one until its own have loaded.
     @ViewBuilder
-    private func linksSection(_ selection: CardCarouselItem) -> some View {
+    private func linksSection(_ selection: LargeCardItem) -> some View {
         let printing = printings.first { $0.summary.printingID == selection.summary.printingID }
         if let links = selection.summary.links ?? printing?.summary.links ?? printings.first?.summary.links {
             Section("Links") {
@@ -369,26 +441,12 @@ struct CardDetailsView: View {
         }
     }
 
-    // MARK: - Your copies
+    // MARK: - Owned copies
 
     /// The user's copies, with the ones that are the same and in the same place together.
-    private var ownedStacks: [CollectionCardStack] {
-        Dictionary(grouping: ownedCards, by: \.container)
-            .values
-            .flatMap { CollectionCardStack.stacks(of: $0) }
-            .sorted { first, second in
-                let names = [first, second].map { DestinationLabel.name(of: $0.card.container) }
-                let order = names[0].localizedStandardCompare(names[1])
-                // Keeps the ones in places with the same name in the same order.
-                return order == .orderedSame
-                    ? first.id.uuidString < second.id.uuidString
-                    : order == .orderedAscending
-            }
-    }
-
     private var copiesSection: some View {
-        Section("Your Copies") {
-            let stacks = ownedStacks
+        Section("Owned copies") {
+            let stacks = CollectionCardStack.stacksByPlace(of: ownedCards)
             if stacks.isEmpty {
                 Text("None in your collection")
                     .foregroundStyle(.secondary)
@@ -403,7 +461,7 @@ struct CardDetailsView: View {
                                 .monospacedDigit()
                                 .accessibilityLabel("Quantity: \(stack.quantity)")
                         } label: {
-                            DestinationLabel(node: stack.card.container)
+                            DestinationLabel(place: stack.card.place)
                             printingDescription(of: stack.card)
                         }
                         Image(systemName: "chevron.right")

@@ -5,6 +5,8 @@ import SwiftUI
 /// Fades in any cards that are added to the first page. Give it a new identity to show different cards.
 struct CardGrid: View {
     static let spacing: CGFloat = 8
+    /// The space between a toolbar and the content that starts below it.
+    static let topMargin: CGFloat = 12
     static let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: 3)
 
     let firstPage: ScryfallClient.CardPage
@@ -14,8 +16,9 @@ struct CardGrid: View {
     let stack: TappedCard?
     /// Whether every card is behind the one in `stack`. Animate this to slide them into the grid.
     let isStacked: Bool
-    /// Called with a card and the pages that it's in, which can go on to load more.
-    let onSelect: (TappedCard, CardPages) -> Void
+    /// Whether the cards stand for variants, which are in cases, or for cards in general.
+    let showsVariants: Bool
+    let onSelect: (TappedCard) -> Void
     /// Called with a card and its new frame in global coordinates whenever it moves.
     let onMove: (ScryfallClient.CardResult, CGRect) -> Void
 
@@ -26,13 +29,15 @@ struct CardGrid: View {
         hiddenCardID: UUID? = nil,
         stack: TappedCard? = nil,
         isStacked: Bool = false,
-        onSelect: @escaping (TappedCard, CardPages) -> Void,
+        showsVariants: Bool = true,
+        onSelect: @escaping (TappedCard) -> Void,
         onMove: @escaping (ScryfallClient.CardResult, CGRect) -> Void = { _, _ in }
     ) {
         self.firstPage = firstPage
         self.hiddenCardID = hiddenCardID
         self.stack = stack
         self.isStacked = isStacked
+        self.showsVariants = showsVariants
         self.onSelect = onSelect
         self.onMove = onMove
         _pages = State(initialValue: CardPages(firstPage: firstPage))
@@ -50,14 +55,19 @@ struct CardGrid: View {
     }
 
     private var grid: some View {
-        ScrollView {
+        let labels = showsVariants ? Self.labels(of: pages.cards) : [:]
+        return ScrollView {
             LazyVGrid(columns: Self.columns, spacing: Self.spacing) {
                 ForEach(pages.cards) { card in
                     CardGridItem(
                         card: card,
+                        label: labels[card.id],
+                        // It was just the card where it was tapped.
+                        startsWithoutCase: isStacked && card.id == stack?.card.id
+                            && stack?.label == nil && stack?.frame.isEmpty == false,
                         placeholder: card.id == stack?.card.id ? stack?.image : nil
                     ) { frame, image in
-                        onSelect(TappedCard(card: card, frame: frame, image: image), pages)
+                        onSelect(TappedCard(card: card, frame: frame, image: image, label: labels[card.id]))
                     } onMove: { frame in
                         onMove(card, frame)
                     }
@@ -89,6 +99,22 @@ struct CardGrid: View {
                 pages = CardPages(firstPage: firstPage)
             }
         }
+    }
+
+    /// By the card's ID. The ones in the same row are equally tall.
+    private static func labels(of cards: [ScryfallClient.CardResult]) -> [UUID: GradedCardDetails] {
+        var labels: [UUID: GradedCardDetails] = [:]
+        for start in stride(from: 0, to: cards.count, by: columns.count) {
+            let row = cards[start..<min(start + columns.count, cards.count)].map { card in
+                (id: card.id, label: GradedCardDetails(variant: card))
+            }
+            let labelLineCount = row.map(\.label.labelLineCount).max() ?? 1
+            for (id, label) in row {
+                labels[id] = label
+                labels[id]?.labelLineCount = labelLineCount
+            }
+        }
+        return labels
     }
 
     private func isHidden(_ card: ScryfallClient.CardResult) -> Bool {

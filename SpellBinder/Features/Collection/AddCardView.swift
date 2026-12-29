@@ -1,30 +1,63 @@
 import SwiftData
 import SwiftUI
 
-/// A sheet for adding a card to the collection. Shows the card there once it's added.
+/// A sheet for adding a card to the collection or the lists. Once it's added, the card flies to its
+/// place there while the sheet closes. Can also change how many copies each place already has of the same card.
 struct AddCardView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(CardPrices.self) private var prices
     @Environment(CollectionNavigator.self) private var navigator
     @State private var draft: CardDraft
-    @State private var isSearching = true
-    /// Whether the card is in the collection, and the sheet is about to close.
+    @State private var isSearching: Bool
+    /// The new quantities of copies that are already somewhere. Can include ones that no longer match the draft.
+    @State private var changedQuantities: [CollectionCardStack.ID: Int] = [:]
+    /// Whether the card was added, and the sheet is about to close.
     @State private var isAdded = false
+    /// Takes the card out of the form once it's added.
+    @State private var cardPresenter = CardPresenter(allowsAdding: false)
+    /// The image of the last card that loaded in the form.
+    @State private var loadedImage: (cardID: UUID, image: Image)?
     /// The card whose variants to start with.
     private let startingCard: TappedCard?
     /// Brings that card to its place among them.
     private let flight: CardFlight?
+    /// Called once the card is added.
+    private let onAdd: () -> Void
+    /// Closes the sheet once the card is added. `nil` if nothing else has to close along with it.
+    private let onClose: (() -> Void)?
 
-    /// Starts with `destination` as the place to add to, or the top level of the collection if it's `nil`. Starts with the
-    /// variants of `card` to choose from, or with an empty search if it's `nil`.
-    init(destination: CollectionNode?, card: TappedCard? = nil, flight: CardFlight? = nil) {
+    /// Starts with `destination` as the place to add to. Starts with the variants of `card` to choose from, or with an
+    /// empty search if it's `nil`.
+    ///
+    /// If this is in front of another sheet, `onClose` can close both once the card is added.
+    init(
+        destination: CardPlace,
+        card: TappedCard? = nil,
+        flight: CardFlight? = nil,
+        onClose: (() -> Void)? = nil
+    ) {
         var draft = CardDraft(destination: destination)
         // Stays this one if the user doesn't choose another.
         draft.card = card?.card
         _draft = State(initialValue: draft)
+        _isSearching = State(initialValue: true)
         startingCard = card
         self.flight = flight
+        onAdd = {}
+        self.onClose = onClose
+    }
+
+    /// Starts with `card` already chosen.
+    init(adding card: ScryfallClient.CardResult, onAdd: @escaping () -> Void) {
+        var draft = CardDraft(destination: CardPlace(topLevelOf: .collection))
+        draft.card = card
+        _draft = State(initialValue: draft)
+        _isSearching = State(initialValue: false)
+        startingCard = nil
+        flight = nil
+        self.onAdd = onAdd
+        onClose = nil
     }
 
     private var canConfirm: Bool {
@@ -38,7 +71,11 @@ struct AddCardView: View {
                 draft: $draft,
                 isSearching: $isSearching,
                 startingCard: startingCard,
-                flight: flight
+                flight: flight,
+                changedQuantities: $changedQuantities,
+                isClosing: isAdded,
+                cardPresenter: cardPresenter,
+                onImageLoad: { loadedImage = ($0.id, $1) }
             )
                 .navigationTitle("Add Card")
                 .toolbarTitleDisplayMode(.inline)
@@ -60,7 +97,10 @@ struct AddCardView: View {
     }
 
     private func add() {
-        guard let card = draft.card else { return }
+        guard let card = draft.card, let item = draft.item else { return }
+        // Goes first, so that the form doesn't show any of the changes.
+        isAdded = true
+        updateMatchingCopies()
         let addedCard = CollectionCard.add(
             card,
             finish: draft.finish,
@@ -72,18 +112,43 @@ struct AddCardView: View {
         prices.update(from: [card])
         // Autosaving can take a while. If this fails, it still tries again.
         try? modelContext.save()
+        onAdd()
         navigator.reveal(addedCard)
-        isAdded = true
         Task {
             // Otherwise the list would visibly jump to the card after the sheet closes.
             await navigator.waitUntilRevealed()
+            let image = loadedImage?.cardID == card.id ? loadedImage?.image : nil
+            navigator.close(cardPresenter, flying: item, image: image, close: close)
+        }
+    }
+
+    private func close() {
+        if let onClose {
+            onClose()
+        } else {
             dismiss()
+        }
+    }
+
+    /// Changes the quantities of the copies that the form shows, if they're different. Do this before adding any.
+    private func updateMatchingCopies() {
+        guard !changedQuantities.isEmpty, let copyID = draft.copyID else { return }
+        let printings = FetchDescriptor(predicate: CollectionCard.isPrinting(withID: copyID.printingID))
+        let stacks = CollectionCardStack.stacks(
+            matching: copyID,
+            in: draft.destination.library,
+            among: (try? modelContext.fetch(printings)) ?? []
+        )
+        for stack in stacks {
+            if let quantity = changedQuantities[stack.id], quantity != stack.quantity {
+                stack.setQuantity(quantity, in: modelContext)
+            }
         }
     }
 }
 
 #Preview {
-    AddCardView(destination: nil)
+    AddCardView(destination: CardPlace(topLevelOf: .collection))
         .modelContainer(for: CollectionNode.self, inMemory: true)
         .environment(CardPrices())
         .environment(CollectionNavigator())
