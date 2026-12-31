@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Decides which parts of the collection and the lists are on screen.
@@ -14,8 +15,8 @@ final class CollectionNavigator {
         /// Adds a node.
         case node(CollectionKind, place: CardPlace)
         case edit(CollectionNode)
-        /// Adds everything in a file.
-        case fileImport(destination: CardPlace)
+        /// Adds every card in photos and videos, or everything in a file.
+        case cardImport(destination: CardPlace)
 
         var id: String {
             switch self {
@@ -24,20 +25,42 @@ final class CollectionNavigator {
             case .editCard: "editCard"
             case .node(let kind, _): kind.rawValue
             case .edit: "edit"
-            case .fileImport: "fileImport"
+            case .cardImport: "cardImport"
             }
         }
     }
 
+    /// The camera, for adding cards by scanning them.
+    struct Scan: Identifiable {
+        let id = UUID()
+        /// The place to start with for adding the cards.
+        let destination: CardPlace
+    }
+
+    /// The user's way to the place in a notice.
+    struct Visit: Equatable {
+        let id = UUID()
+        let library: CardLibrary
+    }
+
     private var paths: [CardLibrary: [CollectionNode]] = [:]
     var sheet: Sheet?
-    /// The node or card that the list with it should scroll to. `nil` again once it did.
+    var scan: Scan?
+    /// The library whose tab is open, if any.
+    var openLibrary: CardLibrary?
+    /// Says where the latest cards went, until it goes away by itself.
+    var notice: Notice?
+    /// Whether the camera has cards that aren't added yet. Leaving it would lose them.
+    var hasScannedCards = false
+    /// The latest one. Everything in front of the lists closes for it.
+    private(set) var visit: Visit?
+    /// The card that the list with it should find. `nil` again once it did.
     private(set) var revealedID: UUID?
     /// The library that it's in.
     private(set) var revealedLibrary = CardLibrary.collection
-    /// Whether the list should stay where it is if the revealed card is already on screen.
-    private(set) var revealsInPlace = false
-    /// Brings a flight to the revealed card. `nil` until the list has scrolled there, and for nodes.
+    /// Whether the list should scroll to the revealed card, instead of only looking for it on screen.
+    private(set) var scrollsToRevealed = true
+    /// Brings a flight to the revealed card. `nil` until the list has found it, or if it isn't on screen.
     @ObservationIgnored private var landing: ((CardFlight) -> Void)?
 
     /// The nodes that are open in a library, each inside the one before it.
@@ -46,56 +69,93 @@ final class CollectionNavigator {
         set { paths[library] = newValue }
     }
 
+    // MARK: - Notices
+
+    /// Tells the user where cards went. Call this when the sheet for that closes.
+    func notify(_ action: Notice.Action, cardCount: Int, to places: [CardPlace]) {
+        let items = cardCount == 1 ? String(localized: "1 card") : String(localized: "\(cardCount) cards")
+        notify(action, items, to: places)
+    }
+
+    /// `items` says how many there are and what they're called.
+    func notify(_ action: Notice.Action, _ items: String, to places: [CardPlace]) {
+        notice = Notice(action, items, to: places)
+    }
+
+    /// Whether a notice should have a button. Not if its place is already open, or if leaving would lose something.
+    func canOpen(_ target: Notice.Target) -> Bool {
+        let isOpen = scan == nil && openLibrary == target.library && self[pathIn: target.library] == target.path
+        return !isOpen && !hasScannedCards
+    }
+
+    /// Closes everything in front of the lists and goes to a notice's place.
+    func open(_ target: Notice.Target) {
+        notice = nil
+        // Something in it could have been deleted in the meantime.
+        guard target.path.allSatisfy({ $0.modelContext != nil && !$0.isDeleted }) else { return }
+        withTransaction(\.disablesAnimations, scan != nil || openLibrary != target.library) {
+            self[pathIn: target.library] = target.path
+        }
+        visit = Visit(library: target.library)
+        sheet = nil
+        scan = nil
+    }
+
+    // MARK: - Cards
+
     /// Opens the sheet for editing a card, along with every other copy of it in the same place. The flight takes the card to
     /// its place in the form.
     func edit(_ stack: CollectionCardStack, flight: CardFlight? = nil) {
         sheet = .editCard(stack.withAllCopiesInPlace, shownAs: stack.id, flight: flight)
     }
 
-    /// Opens the node that a card is in and scrolls to the card. Doesn't animate, so do this while a sheet
-    /// is in front.
+    /// Opens the node that a card is in and scrolls to the card. Doesn't animate, so do this while a sheet is in front.
     ///
-    /// If it's `inPlace`, the list only scrolls if the card isn't on screen.
-    func reveal(_ card: CollectionCard, inPlace: Bool = false) {
-        reveal(card.uuid, at: card.place, inPlace: inPlace)
-    }
-
-    /// Does the same for a node, without opening the node itself.
-    func reveal(_ node: CollectionNode) {
-        reveal(node.uuid, at: node.place)
-    }
-
-    /// Opens a node. Doesn't animate, so do this while a sheet is in front.
-    func open(_ node: CollectionNode) {
-        withTransaction(\.disablesAnimations, true) {
-            self[pathIn: node.library] = CardPlace(inside: node).path
+    /// Only for when the user asks to see the card. Sheets always go back to what opened them once they're done.
+    func reveal(_ card: CollectionCard) {
+        let place = card.place
+        if place.path != self[pathIn: place.library] {
+            withTransaction(\.disablesAnimations, true) {
+                self[pathIn: place.library] = place.path
+            }
         }
+        find(card, scrolls: true)
     }
 
-    /// Waits until the list has scrolled to the revealed node or card. That can take a moment if the list wasn't on
-    /// screen yet, like in another tab. Gives up after a while, in case the list never gets there.
-    func waitUntilRevealed() async {
-        let deadline = ContinuousClock.now + .seconds(1.5)
-        while revealedID != nil, ContinuousClock.now < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+    private func find(_ card: CollectionCard, scrolls: Bool) {
+        landing = nil
+        scrollsToRevealed = scrolls
+        revealedLibrary = card.library
+        revealedID = card.uuid
     }
 
-    /// Call this once the list has scrolled to the revealed node or card. `landing` brings a flight to the card, if it's on
-    /// screen.
+    /// Call this once the list has found the revealed card. `landing` brings a flight to it, if it's on screen.
     func didReveal(landing: ((CardFlight) -> Void)? = nil) {
         self.landing = landing
         revealedID = nil
     }
 
-    /// Closes a sheet with a form while its card flies to the place that was revealed. Only closes it if the card can't get
-    /// there. `presenter` is the form's.
+    /// Closes a sheet with a form that was opened from a list. The form's card flies to where `card` is in the list, if that's on
+    /// screen. The list stays where it is either way. `presenter` is the form's.
     func close(
         _ presenter: CardPresenter,
         flying item: LargeCardItem,
         image: Image?,
+        to card: CollectionCard,
         close: @escaping () -> Void
-    ) {
+    ) async {
+        let place = card.place
+        guard openLibrary == place.library, self[pathIn: place.library] == place.path else {
+            close()
+            return
+        }
+        find(card, scrolls: false)
+        // Gives up after a while, in case the list never gets the card.
+        let deadline = ContinuousClock.now + .seconds(1)
+        while revealedID != nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        revealedID = nil
         guard let landing else {
             close()
             return
@@ -105,18 +165,5 @@ final class CollectionNavigator {
             landing(flight)
             close()
         }
-    }
-
-    private func reveal(_ id: UUID, at place: CardPlace, inPlace: Bool = false) {
-        landing = nil
-        revealsInPlace = inPlace
-        let path = place.path
-        if path != self[pathIn: place.library] {
-            withTransaction(\.disablesAnimations, true) {
-                self[pathIn: place.library] = path
-            }
-        }
-        revealedLibrary = place.library
-        revealedID = id
     }
 }

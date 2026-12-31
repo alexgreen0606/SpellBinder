@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// What the bubble of a `GlassPicker` looks like.
+enum GlassPickerStyle {
+    /// As big as the other fields of a form.
+    case form
+    /// Like a toolbar's button with text, for next to other large buttons.
+    case toolbar
+
+    static let toolbarHeight: CGFloat = 52
+}
+
 /// A glass bubble that shows the selected option. Tapping it expands it into a list of every option, or
 /// switches to the other option if there are only two.
 ///
@@ -9,6 +19,7 @@ struct GlassPicker<Value: Hashable>: View {
     let title: LocalizedStringKey
     @Binding var selection: Value
     let options: [Value]
+    var style = GlassPickerStyle.form
     let name: (Value) -> String
 
     @Environment(GlassPickerPresenter.self) private var presenter
@@ -20,7 +31,7 @@ struct GlassPicker<Value: Hashable>: View {
 
     var body: some View {
         Button(action: activate) {
-            GlassPickerLabel(text: name(selection))
+            GlassPickerLabel(text: name(selection), style: style)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -55,6 +66,7 @@ struct GlassPicker<Value: Hashable>: View {
             id: id,
             title: title,
             options: options.map(name),
+            style: style,
             selectedIndex: options.firstIndex(of: selection),
             sourceFrame: frame
         ) { index in
@@ -77,6 +89,7 @@ final class GlassPickerPresenter {
         let id: UUID
         let title: LocalizedStringKey
         let options: [String]
+        let style: GlassPickerStyle
         var selectedIndex: Int?
         /// Where the bubble is, in global coordinates.
         var sourceFrame: CGRect
@@ -110,13 +123,15 @@ private struct GlassPickerHost: ViewModifier {
 
 private struct GlassPickerLabel: View {
     let text: String
+    let style: GlassPickerStyle
 
     var body: some View {
         Text(text)
+            .font(style == .toolbar ? .title3.weight(.semibold) : nil)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
+            .padding(.horizontal, style == .toolbar ? 20 : 14)
+            .frame(minHeight: style == .toolbar ? GlassPickerStyle.toolbarHeight : 36)
     }
 }
 
@@ -178,7 +193,7 @@ private struct GlassPickerMenu: View {
     @ViewBuilder
     private var label: some View {
         if let index = menu.selectedIndex {
-            GlassPickerLabel(text: menu.options[index])
+            GlassPickerLabel(text: menu.options[index], style: menu.style)
         }
     }
 

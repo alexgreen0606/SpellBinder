@@ -30,6 +30,9 @@ final class CardPresenter {
     fileprivate let allowsAdding: Bool
     fileprivate(set) var presentation: Presentation?
     fileprivate var details: ExpandedCard?
+    var isShowingDetails: Bool { details != nil }
+    /// Closes the details along with the screen that opened them, to show something else. Without this, just the details close.
+    @ObservationIgnored var onLeaveDetails: (() -> Void)?
     /// Opens the sheet that takes the large card's place, as soon as that's gone.
     ///
     /// The sheet can't open over it instead. SwiftUI sometimes makes a full-screen cover again when a sheet opens
@@ -69,6 +72,46 @@ final class CardPresenter {
     func openDetails(of item: LargeCardItem, image: Image?, label: GradedCardDetails?) {
         fly(item, image: image, label: label) { [weak self] card, _ in
             self?.details = card
+        }
+    }
+
+    /// Opens the details of a card that the camera sees. See `fly` for what everything is.
+    func openDetails(of item: LargeCardItem, image: Image?, picture: Image, frame: CGRect, angle: Angle) {
+        fly(item, image: image, picture: picture, frame: frame, angle: angle) { [weak self] card, _ in
+            self?.details = card
+        }
+    }
+
+    /// Moves a card that the camera sees into the sheet that `open` opens. The sheet has to tell the flight where to land, and
+    /// show the item's own label there.
+    ///
+    /// `picture` shows the card upright, `frame` is where it is without the `angle` that it's turned by, in global
+    /// coordinates. Only opens the sheet if the user prefers less motion or the card isn't on screen.
+    func fly(
+        _ item: LargeCardItem,
+        image: Image?,
+        picture: Image,
+        frame: CGRect,
+        angle: Angle,
+        open: @escaping LargeCardActions.Opener
+    ) {
+        guard !flight.isFlying else { return }
+        let card = ExpandedCard(
+            item: item,
+            image: image ?? picture,
+            isFlipped: flippedCards?.contains(item.back) ?? false,
+            backImage: flippedCards?.image(of: item.back),
+            frame: frame,
+            scene: windowScene
+        )
+        guard windowScene != nil, !frame.isEmpty, !UIAccessibility.isReduceMotionEnabled else {
+            open(card, flight)
+            return
+        }
+        flight.start(card, from: .camera(picture: picture, angle: angle))
+        Task {
+            try? await Task.sleep(for: .seconds(CardFlight.gridHandoverDuration))
+            open(card, flight)
         }
     }
 
@@ -280,7 +323,8 @@ private struct CardDetailsPresentation: ViewModifier {
                     item: details.item,
                     image: details.image,
                     flight: presenter.flight,
-                    allowsAdding: presenter.allowsAdding
+                    allowsAdding: presenter.allowsAdding,
+                    onLeave: presenter.onLeaveDetails
                 )
             }
     }

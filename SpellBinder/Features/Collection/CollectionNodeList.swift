@@ -17,12 +17,6 @@ struct CollectionNodeList: View {
         var isEmpty: Bool { nodeIDs.isEmpty && cardQuantities.isEmpty }
     }
 
-    /// A row that the list can scroll to.
-    private enum Row: Hashable {
-        case node(CollectionNode.ID)
-        case cards(CardGridRowID)
-    }
-
     let place: CardPlace
     /// How to sort the cards here. The nodes are always in the user's own order.
     @Binding var sorting: CardSorting
@@ -134,7 +128,7 @@ struct CollectionNodeList: View {
                 self.frame = frame
             }
             .task(id: revealedRow) {
-                await scroll(toRevealed: revealedRow, in: groups, with: reader)
+                await reveal(revealedRow, in: groups, with: reader)
             }
             .onChange(of: sorting) {
                 Task {
@@ -304,25 +298,21 @@ struct CollectionNodeList: View {
             }
     }
 
-    /// The row with the node or card that this list should scroll to, if it has it.
-    private func revealedRow(in groups: [CardGroup]) -> Row? {
+    /// The row with the card that this list should find, if it has it.
+    private func revealedRow(in groups: [CardGroup]) -> CardGridRowID? {
         guard let id = navigator.revealedID else { return nil }
-        if let node = nodes.first(where: { $0.uuid == id }) {
-            return .node(node.id)
-        }
         for group in groups {
             if let index = group.stacks.firstIndex(where: { $0.copies.contains { $0.uuid == id } }) {
-                return .cards(
-                    .cards(groupID: group.id, start: index - index % CollectionCardGridRow.columnCount)
-                )
+                return .cards(groupID: group.id, start: index - index % CollectionCardGridRow.columnCount)
             }
         }
         return nil
     }
 
-    private func scroll(toRevealed row: Row?, in groups: [CardGroup], with reader: ScrollViewProxy) async {
+    private func reveal(_ row: CardGridRowID?, in groups: [CardGroup], with reader: ScrollViewProxy) async {
         guard let row else { return }
-        if case .cards(.cards(let groupID, _)) = row,
+        let scrolls = navigator.scrollsToRevealed
+        if scrolls, case .cards(let groupID, _) = row,
            let group = groups.first(where: { $0.id == groupID }),
            collapsedGroups.contains(group) {
             collapsedGroups.toggle(group)
@@ -330,31 +320,25 @@ struct CollectionNodeList: View {
         // The list can only scroll once it has the row.
         try? await Task.sleep(for: .milliseconds(50))
         guard !Task.isCancelled else { return }
-        switch row {
-        case .node(let id):
-            reader.scrollTo(id, anchor: .center)
-            navigator.didReveal()
-        case .cards(let id):
-            let stack = groups.lazy.flatMap(\.stacks).first { stack in
-                stack.copies.contains { $0.uuid == navigator.revealedID }
+        let stack = groups.lazy.flatMap(\.stacks).first { stack in
+            stack.copies.contains { $0.uuid == navigator.revealedID }
+        }
+        if scrolls {
+            reader.scrollTo(row, anchor: .center)
+        }
+        guard let stack, await cardPresenter.waitForSource(of: stack.id), scrolls || isOnScreen(stack) else {
+            if !Task.isCancelled {
+                navigator.didReveal()
             }
-            if !navigator.revealsInPlace || !isOnScreen(stack) {
-                reader.scrollTo(id, anchor: .center)
-            }
-            guard let stack, await cardPresenter.waitForSource(of: stack.id) else {
-                if !Task.isCancelled {
-                    navigator.didReveal()
-                }
-                return
-            }
-            guard !Task.isCancelled else { return }
-            navigator.didReveal { [cardPresenter, prices] flight in
-                cardPresenter.receive(
-                    flight,
-                    for: stack.id,
-                    label: stack.details(with: prices, showsQuantity: true)
-                )
-            }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        navigator.didReveal { [cardPresenter, prices] flight in
+            cardPresenter.receive(
+                flight,
+                for: stack.id,
+                label: stack.details(with: prices, showsQuantity: true)
+            )
         }
     }
 
@@ -394,18 +378,21 @@ struct CollectionNodeList: View {
 
     private var addMenu: some View {
         Menu("Add to \(place.library.name)", systemImage: "plus") {
-            Button("Add Card", image: .card) {
+            Button("Scan Cards", systemImage: "camera") {
+                navigator.scan = CollectionNavigator.Scan(destination: place)
+            }
+            Button("Search Cards", systemImage: "magnifyingglass") {
                 navigator.sheet = .card(destination: place)
             }
-            Divider()
-            ForEach(place.library.kinds, id: \.self) { kind in
-                Button("Create \(kind.name)", systemImage: kind.systemImage) {
-                    navigator.sheet = .node(kind, place: place)
-                }
-            }
-            Divider()
             Button("Import", systemImage: "square.and.arrow.down") {
-                navigator.sheet = .fileImport(destination: place)
+                navigator.sheet = .cardImport(destination: place)
+            }
+            Menu("New", systemImage: "plus") {
+                ForEach(place.library.kinds, id: \.self) { kind in
+                    Button(kind.name, systemImage: kind.systemImage) {
+                        navigator.sheet = .node(kind, place: place)
+                    }
+                }
             }
         }
     }

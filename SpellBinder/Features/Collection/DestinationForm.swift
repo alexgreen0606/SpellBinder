@@ -44,11 +44,12 @@ struct DestinationForm: View {
 
     private let title: LocalizedStringKey
     /// What to show before the destination, if anything.
-    private let origin: DestinationOrigin?
+    private let origin: DestinationChip?
     private let options: DestinationOptions
     private let onConfirm: (CardPlace) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(CollectionNavigator.self) private var navigator
     @State private var category: Category
     /// The open node of each library and the ones it's inside of. Empty at the top level.
     @State private var paths: [CardLibrary: [CollectionNode]]
@@ -57,10 +58,11 @@ struct DestinationForm: View {
     @State private var barHeight: CGFloat = 0
 
     /// For something new. Starts with `destination` as the chosen place.
-    /// - Parameter origin: The items or what they're from, to show in the route to the destination.
+    /// - Parameter origin: What the items are from, to show in the route to the destination. Leave it out if confirming only
+    ///   chooses the destination. The arrow would look like it also puts something there.
     init(
         _ title: LocalizedStringKey,
-        origin: DestinationOrigin? = nil,
+        origin: DestinationChip? = nil,
         destination: CardPlace,
         onConfirm: @escaping (CardPlace) -> Void
     ) {
@@ -80,7 +82,7 @@ struct DestinationForm: View {
     ///   - excludedNodes: The nodes among the items, which can't go inside themselves or in another library.
     init(
         _ title: LocalizedStringKey,
-        origin: DestinationOrigin,
+        origin: DestinationChip,
         source: CardPlace,
         excludedNodes: [CollectionNode],
         onConfirm: @escaping (CardPlace) -> Void
@@ -137,6 +139,11 @@ struct DestinationForm: View {
             titleLabel
         }
         .softToolbars()
+        .interactiveDismissDisabled()
+        .onAppear {
+            // Its button would go somewhere else behind this.
+            navigator.notice = nil
+        }
     }
 
     private func page(for node: CollectionNode?) -> some View {
@@ -227,7 +234,7 @@ struct DestinationForm: View {
         .padding(.vertical, 8)
     }
 
-    /// Where the items are going, after the items or where they're coming from.
+    /// Where the items are going, after where they're coming from if confirming puts them there.
     private var route: some View {
         HStack(spacing: 8) {
             origin
@@ -348,50 +355,6 @@ private struct DestinationNodeList: View {
     }
 }
 
-/// The start of the route to a destination.
-enum DestinationOrigin: View {
-    /// What the items are from.
-    case chip(DestinationChip)
-    /// The only item. `image` is shown until the card's own image loads.
-    case card(ScryfallClient.CardResult, image: Image?)
-
-    var body: some View {
-        switch self {
-        case .chip(let chip): chip
-        case .card(let card, let image): CardThumbnail(card: card, placeholder: image)
-        }
-    }
-}
-
-/// A small card in a glass case without a label.
-private struct CardThumbnail: View {
-    private static let cardWidth: CGFloat = 40
-    private static let padding: CGFloat = 4
-
-    let card: ScryfallClient.CardResult
-    /// Shown until the image of the card's front loads.
-    let placeholder: Image?
-
-    var body: some View {
-        CardSidesView(
-            name: card.printedName,
-            url: card.images?.normal,
-            back: card.back,
-            placeholder: placeholder
-        )
-        .background {
-            EmptyCardSlot()
-        }
-        .frame(width: Self.cardWidth, height: Self.cardWidth / CardShape.aspectRatio)
-        .padding(Self.padding)
-        // The corners follow the card's.
-        .glassBackground(
-            in: .rect(cornerRadius: Self.cardWidth * 0.05 + Self.padding),
-            isInteractive: false
-        )
-    }
-}
-
 /// A glass pill for one end of the route to a destination.
 struct DestinationChip: View {
     enum Icon {
@@ -405,6 +368,8 @@ struct DestinationChip: View {
     let title: String
     var subtitle: String?
     let icon: Icon
+    /// Whether it reacts to touches, for when it's a button.
+    var isInteractive = false
 
     @ScaledMetric(relativeTo: .callout) private var setIconSize = 20.0
 
@@ -426,7 +391,7 @@ struct DestinationChip: View {
         .padding(.horizontal, 15)
         .padding(.vertical, 4)
         .frame(minHeight: subtitle == nil ? 40 : Self.tallHeight)
-        .glassBackground(in: .capsule, isInteractive: false)
+        .glassBackground(in: .capsule, isInteractive: isInteractive)
     }
 
     @ViewBuilder
@@ -447,16 +412,37 @@ struct DestinationChip: View {
 }
 
 extension DestinationChip {
-    init(place: CardPlace, subtitle: String? = nil) {
+    init(place: CardPlace, subtitle: String? = nil, isInteractive: Bool = false) {
         self.init(
             title: place.name,
             subtitle: subtitle,
-            icon: .symbol(place.systemImage, color: place.color)
+            icon: .symbol(place.systemImage, color: place.color),
+            isInteractive: isInteractive
         )
     }
 
     init(set: ScryfallClient.CardSet, subtitle: String? = nil) {
         self.init(title: set.name, subtitle: subtitle, icon: .set(set))
+    }
+}
+
+/// A chip that opens the form for choosing another destination. The form zooms out of it if it uses the same `sourceID` and
+/// `namespace`.
+struct DestinationButton<SourceID: Hashable>: View {
+    let place: CardPlace
+    let sourceID: SourceID
+    let namespace: Namespace.ID
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            DestinationChip(place: place, isInteractive: true)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .matchedTransitionSource(id: sourceID, in: namespace)
+        .accessibilityLabel("Destination")
+        .accessibilityValue(place.name)
     }
 }
 
@@ -482,4 +468,5 @@ struct DestinationLabel: View {
 #Preview {
     DestinationForm("Destination", destination: CardPlace(topLevelOf: .collection)) { _ in }
         .modelContainer(for: CollectionNode.self, inMemory: true)
+        .environment(CollectionNavigator())
 }

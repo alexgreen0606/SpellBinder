@@ -75,6 +75,7 @@ struct CardForm: View {
     /// until then.
     @State private var destination: Destination?
     @State private var isChoosingDestination = false
+    @Namespace private var destinationNamespace
     @FocusState private var isSearchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -319,10 +320,9 @@ struct CardForm: View {
     private var fields: some View {
         Form {
             Section {
-                destinationButton
             } header: {
                 // Rows would clip the card and the glass buttons to the section's rounded corners.
-                VStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 20) {
                     if let card = draft.card {
                         cardRow {
                             chosenCardItem(card)
@@ -339,6 +339,7 @@ struct CardForm: View {
                     QuantityField(title: "Quantity", quantity: $draft.quantity, range: 1...maxQuantity) {
                         Text("Quantity")
                     }
+                    destinationButton
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0))
             }
@@ -352,6 +353,13 @@ struct CardForm: View {
             }
         }
         .formStyle(.grouped)
+        // Not on the button, because the sheet would get the text style of the header that it's in.
+        .sheet(isPresented: $isChoosingDestination) {
+            DestinationForm("Destination", destination: draft.destination) { destination in
+                draft.destination = destination
+            }
+            .navigationTransition(.zoom(sourceID: "destination", in: destinationNamespace))
+        }
     }
 
     /// The card next to the options for its printing.
@@ -391,7 +399,7 @@ struct CardForm: View {
                 image: card.id == formCard?.id ? formCard?.image : nil
             )
             slideCard(to: frame, in: .form)
-            flight?.land(at: frame)
+            flight?.land(at: frame, label: label(of: card))
         } onLoad: { image in
             if card.id == formCard?.id {
                 formCard?.image = image
@@ -408,7 +416,7 @@ struct CardForm: View {
         if card.id == slidingCard?.id {
             return slidingCard?.image
         }
-        return card.id == loadingItem?.summary.printingID ? flight?.image : nil
+        return card.id == flight?.printingID ? flight?.image : nil
     }
 
     /// Looks the same as `chosenCardItem` will.
@@ -425,31 +433,10 @@ struct CardForm: View {
     }
 
     private var destinationButton: some View {
-        Button {
+        DestinationButton(place: draft.destination, sourceID: "destination", namespace: destinationNamespace) {
             isChoosingDestination = true
-        } label: {
-            HStack {
-                DestinationLabel(place: draft.destination)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Destination")
-        .accessibilityValue(draft.destination.name)
-        .sheet(isPresented: $isChoosingDestination) {
-            DestinationForm(
-                "Destination",
-                origin: draft.card.map { card in
-                    .card(card, image: card.id == formCard?.id ? formCard?.image : nil)
-                },
-                destination: draft.destination
-            ) { destination in
-                draft.destination = destination
-            }
-        }
+        // Headers are gray otherwise.
+        .foregroundStyle(Color(uiColor: .label))
     }
 }

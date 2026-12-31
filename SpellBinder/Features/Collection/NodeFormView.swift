@@ -12,7 +12,6 @@ struct NodeFormView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Environment(CollectionNavigator.self) private var navigator
     @State private var name: String
     @State private var color: NodeColor
     @FocusState private var isNameFocused: Bool
@@ -31,14 +30,6 @@ struct NodeFormView: View {
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Whether closing the sheet would lose anything.
-    private var hasChanges: Bool {
-        switch action {
-        case .add: !trimmedName.isEmpty
-        case .edit(let node): trimmedName != node.name || color != node.color
-        }
     }
 
     private var title: Text {
@@ -82,7 +73,7 @@ struct NodeFormView: View {
             }
         }
         .softToolbars()
-        .interactiveDismissDisabled(hasChanges)
+        .interactiveDismissDisabled()
         .onAppear {
             // An existing node already has a name, and might only need another color.
             if case .add = action {
@@ -113,10 +104,9 @@ struct NodeFormView: View {
 
     private func save() {
         guard !trimmedName.isEmpty else { return }
-        var addedNode: CollectionNode?
         switch action {
         case .add(let kind, let place):
-            addedNode = add(kind, to: place)
+            add(kind, to: place)
         case .edit(let node):
             node.name = trimmedName
             node.colorName = color.rawValue
@@ -124,14 +114,11 @@ struct NodeFormView: View {
         // Autosaving can take a while, and the changes would be lost if the app quit before then. If this
         // fails, autosaving still tries again.
         try? modelContext.save()
-        if let addedNode {
-            navigator.reveal(addedNode)
-        }
         dismiss()
     }
 
     /// Adds a node below the existing ones.
-    private func add(_ kind: CollectionKind, to place: CardPlace) -> CollectionNode {
+    private func add(_ kind: CollectionKind, to place: CardPlace) {
         let siblings = try? modelContext.fetch(
             FetchDescriptor(predicate: CollectionNode.isDirectly(at: place))
         )
@@ -140,12 +127,10 @@ struct NodeFormView: View {
         sortedSiblings.place(node, at: sortedSiblings.count)
         modelContext.insert(node)
         node.place = place
-        return node
     }
 }
 
 #Preview {
     NodeFormView(adding: .shelf, to: CardPlace(topLevelOf: .collection))
         .modelContainer(for: CollectionNode.self, inMemory: true)
-        .environment(CollectionNavigator())
 }

@@ -117,7 +117,7 @@ final class CollectionViewMenuButton: UIButton {
     private var groupMenu: UIMenu {
         UIMenu(
             title: String(localized: "Group"),
-            image: UIImage(systemName: "rectangle.3.group"),
+            image: UIImage(systemName: "square.grid.3x1.below.line.grid.1x2"),
             identifier: Self.groupMenuID,
             children: groupSections
         )

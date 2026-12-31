@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// A sheet for adding a card to the collection or the lists. Once it's added, the card flies to its
-/// place there while the sheet closes. Can also change how many copies each place already has of the same card.
+/// A sheet for adding a card to the collection or the lists. Once it's added, the card flies to its place while the sheet
+/// closes, if that's on the screen that the sheet was opened from. Can also change how many copies each place already has of the same card.
 struct AddCardView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -24,18 +24,16 @@ struct AddCardView: View {
     private let flight: CardFlight?
     /// Called once the card is added.
     private let onAdd: () -> Void
-    /// Closes the sheet once the card is added. `nil` if nothing else has to close along with it.
-    private let onClose: (() -> Void)?
+    /// Whether there's another sheet behind this one, which the card shouldn't fly over.
+    private let isAboveSheet: Bool
 
     /// Starts with `destination` as the place to add to. Starts with the variants of `card` to choose from, or with an
     /// empty search if it's `nil`.
-    ///
-    /// If this is in front of another sheet, `onClose` can close both once the card is added.
     init(
         destination: CardPlace,
         card: TappedCard? = nil,
         flight: CardFlight? = nil,
-        onClose: (() -> Void)? = nil
+        isAboveSheet: Bool = false
     ) {
         var draft = CardDraft(destination: destination)
         // Stays this one if the user doesn't choose another.
@@ -45,7 +43,7 @@ struct AddCardView: View {
         startingCard = card
         self.flight = flight
         onAdd = {}
-        self.onClose = onClose
+        self.isAboveSheet = isAboveSheet
     }
 
     /// Starts with `card` already chosen.
@@ -57,7 +55,7 @@ struct AddCardView: View {
         startingCard = nil
         flight = nil
         self.onAdd = onAdd
-        onClose = nil
+        isAboveSheet = false
     }
 
     private var canConfirm: Bool {
@@ -94,6 +92,10 @@ struct AddCardView: View {
         .softToolbars()
         .interactiveDismissDisabled()
         .allowsHitTesting(!isAdded)
+        .onAppear {
+            // Its button would close what's behind this.
+            navigator.notice = nil
+        }
     }
 
     private func add() {
@@ -113,20 +115,17 @@ struct AddCardView: View {
         // Autosaving can take a while. If this fails, it still tries again.
         try? modelContext.save()
         onAdd()
-        navigator.reveal(addedCard)
-        Task {
-            // Otherwise the list would visibly jump to the card after the sheet closes.
-            await navigator.waitUntilRevealed()
-            let image = loadedImage?.cardID == card.id ? loadedImage?.image : nil
-            navigator.close(cardPresenter, flying: item, image: image, close: close)
-        }
-    }
-
-    private func close() {
-        if let onClose {
-            onClose()
-        } else {
+        let close = { [draft] in
             dismiss()
+            navigator.notify(.add, cardCount: draft.quantity, to: [draft.destination])
+        }
+        guard !isAboveSheet else {
+            close()
+            return
+        }
+        let image = loadedImage?.cardID == card.id ? loadedImage?.image : nil
+        Task {
+            await navigator.close(cardPresenter, flying: item, image: image, to: addedCard, close: close)
         }
     }
 

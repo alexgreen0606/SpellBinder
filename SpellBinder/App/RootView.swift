@@ -12,11 +12,20 @@ struct RootView: View {
             case .lists: .lists
             }
         }
+
+        var library: CardLibrary? {
+            switch self {
+            case .collection: .collection
+            case .lists: .lists
+            case .decks, .search: nil
+            }
+        }
     }
 
     @State private var selectedTab = RootTab.collection
     /// Shared by the collection and the lists, because cards in any tab can open their places in another.
     @State private var navigator = CollectionNavigator()
+    @State private var noticeWindow = NoticeWindow()
 
     init() {
         NavigationTitleStyle.apply()
@@ -53,7 +62,10 @@ struct RootView: View {
         // Selecting the search tab turns the tab bar into a search field and opens the keyboard.
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.onScrollDown)
-        // Not in a library's own view, because adding a card can replace the list that it was added from.
+        .onChange(of: selectedTab, initial: true) {
+            navigator.openLibrary = selectedTab.library
+        }
+        // Not in a library's own view, because the sheets can be opened from other tabs too.
         .sheet(item: $navigator.sheet) { sheet in
             switch sheet {
             case .card(let destination, let card): AddCardView(destination: destination, card: card)
@@ -61,13 +73,34 @@ struct RootView: View {
             case .editCard(let stack, let id, let flight): EditCardView(editing: stack, shownAs: id, flight: flight)
             case .node(let kind, let place): NodeFormView(adding: kind, to: place)
             case .edit(let node): NodeFormView(editing: node)
-            case .fileImport(let destination): CollectionImportView(destination: destination)
+            case .cardImport(let destination): CollectionImportView(destination: destination)
             }
+        }
+        // Here for the same reason.
+        .fullScreenCover(item: $navigator.scan) { scan in
+            CollectionScannerView(destination: scan.destination)
         }
         .environment(navigator)
         .onChange(of: navigator.revealedID) {
             if navigator.revealedID != nil {
                 selectedTab = RootTab(navigator.revealedLibrary)
+            }
+        }
+        .onChange(of: navigator.visit) {
+            if let visit = navigator.visit {
+                selectedTab = RootTab(visit.library)
+            }
+        }
+        .onWindowSceneChange { scene in
+            noticeWindow.scene = scene
+        }
+        .onChange(of: navigator.notice) {
+            noticeWindow.update(for: navigator)
+        }
+        .onChange(of: navigator.sheet == nil && navigator.scan == nil) { _, isClosed in
+            // Its button would close what was just opened.
+            if !isClosed {
+                navigator.notice = nil
             }
         }
         .softToolbars()

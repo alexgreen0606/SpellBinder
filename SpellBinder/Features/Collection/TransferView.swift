@@ -9,6 +9,7 @@ struct TransferView: View {
     let onTransfer: () -> Void
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(CollectionNavigator.self) private var navigator
 
     init(items: CollectionItems, from source: CardPlace, onTransfer: @escaping () -> Void) {
         self.items = items
@@ -19,15 +20,18 @@ struct TransferView: View {
     var body: some View {
         DestinationForm(
             "Move \(items.noun.localizedCapitalized)",
-            origin: .chip(DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)")),
+            origin: DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)"),
             source: source,
             // A node can't go inside itself.
             excludedNodes: items.nodes
         ) { destination in
+            // Before moving them, because copies can join others.
+            let description = "\(items.count) \(items.noun)"
             withAnimation {
                 items.move(to: destination, in: modelContext)
                 onTransfer()
             }
+            navigator.notify(.move, description, to: [destination])
         }
     }
 }
@@ -55,4 +59,5 @@ private extension CollectionItems {
 #Preview {
     TransferView(items: CollectionItems(), from: CardPlace(topLevelOf: .collection)) {}
         .modelContainer(for: CollectionNode.self, inMemory: true)
+        .environment(CollectionNavigator())
 }

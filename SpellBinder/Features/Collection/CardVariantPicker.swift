@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A grid of every printing of a card to choose from. Chooses the card itself if it's the only printing
-/// with its name, like one that's named after another character.
+/// A grid of every printing of a card with the same name to choose from. Leaves out the ones that show another name, like
+/// “Morgul-Knife” for “Shadowspear”. Chooses the card itself if it's the only one with its name.
 ///
 /// The card stays where it was tapped while its printings load, or in the grid's first place if it wasn't on screen
 /// yet. Then it slides to its place in the grid as the other printings slide out from behind it.
@@ -120,8 +120,9 @@ struct CardVariantPicker: View {
             let printings = try await ScryfallClient.allPrintings(oracleID: oracleID)
             await waitForCard(since: start)
             guard !Task.isCancelled else { return }
-            if printings.count(where: { $0.printedName == card.printedName }) > 1 {
-                phase = .loaded(ScryfallClient.CardPage(data: printings, nextPage: nil))
+            let variants = printings.filter { $0.printedName == card.printedName }
+            if variants.count > 1 {
+                phase = .loaded(ScryfallClient.CardPage(data: variants, nextPage: nil))
             } else {
                 onSelect(source)
             }

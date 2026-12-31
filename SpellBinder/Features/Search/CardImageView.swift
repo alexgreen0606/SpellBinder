@@ -75,8 +75,10 @@ struct CardImageView: View {
 nonisolated struct CardShape: Shape {
     /// Magic cards measure 63 × 88 mm.
     static let aspectRatio: CGFloat = 63 / 88
+    /// Compared to the card's width.
+    static let cornerRadius: CGFloat = 0.05
 
     func path(in rect: CGRect) -> Path {
-        Path(roundedRect: rect, cornerRadius: rect.width * 0.05)
+        Path(roundedRect: rect, cornerRadius: rect.width * Self.cornerRadius)
     }
 }

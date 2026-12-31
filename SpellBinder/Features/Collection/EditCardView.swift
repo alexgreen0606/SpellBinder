@@ -4,8 +4,7 @@ import SwiftUI
 /// A sheet for changing a card in the collection or the lists, along with every other copy of it in the same place: which
 /// printing it is, how many copies there are, and where they're kept.
 ///
-/// The card flies back to where it was while the sheet closes, or to where it belongs now. If that's in another place, the
-/// place opens.
+/// The card flies back to its place in the list while the sheet closes, unless that isn't on screen anymore.
 struct EditCardView: View {
     private enum Phase {
         case loading, loaded, failed
@@ -15,7 +14,6 @@ struct EditCardView: View {
     let stack: CollectionCardStack
     /// The ID of the stack that the sheet was opened from, which can have fewer copies.
     private let shownID: UUID
-    private let originalPlace: CardPlace
     private let maxQuantity: Int
     /// Brings the card to its place in the form.
     private let flight: CardFlight?
@@ -42,7 +40,6 @@ struct EditCardView: View {
     ) {
         self.stack = stack
         self.shownID = shownID
-        originalPlace = stack.card.place
         // Imports can have more copies than the form usually allows.
         maxQuantity = max(CardForm.maxQuantity, stack.quantity)
         self.flight = flight
@@ -88,7 +85,7 @@ struct EditCardView: View {
                 }
         }
         .softToolbars()
-        .interactiveDismissDisabled(isClosing || isSearching || hasChanges)
+        .interactiveDismissDisabled()
         .allowsHitTesting(!isClosing)
         .task {
             await load()
@@ -153,6 +150,7 @@ struct EditCardView: View {
         let hasChanges = hasChanges
         // Goes first, so that the form doesn't show any of the changes.
         isClosing = true
+        let originalPlace = stack.card.place
         var copies = stack.copies
         if hasChanges {
             prices.update(from: [card])
@@ -162,6 +160,9 @@ struct EditCardView: View {
             try? modelContext.save()
         }
         close(flyingTo: copies.first { $0.uuid == shownID } ?? copies.last)
+        if draft.destination != originalPlace {
+            navigator.notify(.move, cardCount: draft.quantity, to: [draft.destination])
+        }
     }
 
     private func cancel() {
@@ -172,18 +173,15 @@ struct EditCardView: View {
         close(flyingTo: isSamePrinting && !isSearching ? copy : nil)
     }
 
-    /// Closes the sheet. The card flies to wherever `copy` is, unless that's `nil` or the card is still on its way into the
-    /// form.
+    /// Closes the sheet. The card flies to `copy` if that's on screen, unless the card is still on its way into the form.
     private func close(flyingTo copy: CollectionCard?) {
         guard let copy, let item = draft.item, flight?.isFlying != true else {
             dismiss()
             return
         }
-        navigator.reveal(copy, inPlace: copy.place == originalPlace)
+        let image = loadedImage?.cardID == item.id ? loadedImage?.image : nil
         Task {
-            await navigator.waitUntilRevealed()
-            let image = loadedImage?.cardID == item.id ? loadedImage?.image : nil
-            navigator.close(cardPresenter, flying: item, image: image) { dismiss() }
+            await navigator.close(cardPresenter, flying: item, image: image, to: copy) { dismiss() }
         }
     }
 }

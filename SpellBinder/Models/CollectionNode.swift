@@ -85,7 +85,7 @@ nonisolated enum CollectionKind: String, NodeKind {
 
     var systemImage: String {
         switch self {
-        case .group: "square.grid.2x2"
+        case .group: "rectangle.3.group"
         case .shelf: "books.vertical"
         case .binder: "book.closed"
         case .box: "archivebox"

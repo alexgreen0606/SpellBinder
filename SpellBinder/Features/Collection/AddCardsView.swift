@@ -10,17 +10,19 @@ struct AddCardsView: View {
     let onAdd: () -> Void
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(CollectionNavigator.self) private var navigator
 
     var body: some View {
         DestinationForm(
             "Add Cards",
-            origin: .chip(DestinationChip(set: set, subtitle: String(localized: "\(cards.count) cards"))),
+            origin: DestinationChip(set: set, subtitle: String(localized: "\(cards.count) cards")),
             destination: CardPlace(topLevelOf: .collection)
         ) { destination in
             add(to: destination)
             withAnimation {
                 onAdd()
             }
+            navigator.notify(.add, cardCount: cards.count, to: [destination])
         }
     }
 

@@ -7,6 +7,8 @@ struct MovingCard<Card: View>: View {
     let isInCase: Bool
     /// The case's frame. Use `frame(around:)` if there isn't one.
     let frame: CGRect
+    /// How far it's turned around the middle of `frame`.
+    var angle = Angle.zero
     /// Has to have the proportions of `CardShape`.
     @ViewBuilder let card: Card
 
@@ -27,7 +29,7 @@ struct MovingCard<Card: View>: View {
             card
                 .padding(GradedCardMetrics.padding)
         }
-        .modifier(MovingFrame(frame: frame))
+        .modifier(MovingFrame(frame: frame, angle: angle))
     }
 }
 
@@ -35,10 +37,14 @@ struct MovingCard<Card: View>: View {
 /// sharp.
 private struct MovingFrame: ViewModifier, Animatable {
     var frame: CGRect
+    var angle: Angle
 
-    nonisolated var animatableData: CGRect.AnimatableData {
-        get { frame.animatableData }
-        set { frame.animatableData = newValue }
+    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, Angle.AnimatableData> {
+        get { AnimatablePair(frame.animatableData, angle.animatableData) }
+        set {
+            frame.animatableData = newValue.first
+            angle.animatableData = newValue.second
+        }
     }
 
     func body(content: Content) -> some View {
@@ -46,6 +52,7 @@ private struct MovingFrame: ViewModifier, Animatable {
             .frame(width: max(0, frame.width))
             .fixedSize(horizontal: false, vertical: true)
             .frame(height: max(0, frame.height), alignment: .bottom)
+            .rotationEffect(angle)
             .position(x: frame.midX, y: frame.midY)
     }
 }

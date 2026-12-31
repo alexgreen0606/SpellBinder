@@ -23,8 +23,10 @@ struct CardDetailsView: View {
     let image: Image?
     /// Brings that printing to its place among the variants.
     let flight: CardFlight
-    /// Whether there's a button to add the card to something.
+    /// Whether there's a button to add the card to something. Not in front of something that's already for that.
     let allowsAdding: Bool
+    /// Closes this along with the screen that opened it, to show something else. Just closes this if it's `nil`.
+    let onLeave: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(CardPrices.self) private var prices
@@ -43,12 +45,19 @@ struct CardDetailsView: View {
     @State private var gridPresenter = CardVariantGridPresenter()
     @State private var addition: Addition?
 
-    init(item: LargeCardItem, image: Image?, flight: CardFlight, allowsAdding: Bool) {
+    init(
+        item: LargeCardItem,
+        image: Image?,
+        flight: CardFlight,
+        allowsAdding: Bool,
+        onLeave: (() -> Void)? = nil
+    ) {
         let item = item.asVariant
         self.item = item
         self.image = image
         self.flight = flight
         self.allowsAdding = allowsAdding
+        self.onLeave = onLeave
         _selectedID = State(initialValue: item.id)
         _ownedCards = Query(filter: CollectionCard.isPrinting(of: item.summary.oracleID, in: .collection))
     }
@@ -108,10 +117,10 @@ struct CardDetailsView: View {
                 destination: CardPlace(topLevelOf: .collection),
                 card: addition.card,
                 flight: addition.flight,
-                // Closes both sheets at once.
-                onClose: { dismiss() }
+                isAboveSheet: true
             )
         }
+        .onChange(of: navigator.visit, leave)
         .task {
             await loadPrintings()
         }
@@ -464,27 +473,38 @@ struct CardDetailsView: View {
                             DestinationLabel(place: stack.card.place)
                             printingDescription(of: stack.card)
                         }
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
+                        if canLeave {
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                // Not `disabled`, because that would dim it.
+                .allowsHitTesting(canLeave)
+                .accessibilityRemoveTraits(canLeave ? [] : .isButton)
             }
         }
     }
+
+    /// Whether the owned copies can be opened. Not in front of a form or scanned cards, because leaving would lose those.
+    private var canLeave: Bool { allowsAdding }
 
     /// Closes the details and shows the card where it's kept.
     private func reveal(_ card: CollectionCard) {
         // While the details are still in front, because this doesn't animate.
         navigator.reveal(card)
-        if navigator.sheet == nil {
-            dismiss()
+        leave()
+    }
+
+    private func leave() {
+        if let onLeave {
+            onLeave()
         } else {
-            // The details are in front of another sheet, like the one for adding a card. This closes both at once.
-            navigator.sheet = nil
+            dismiss()
         }
     }
 

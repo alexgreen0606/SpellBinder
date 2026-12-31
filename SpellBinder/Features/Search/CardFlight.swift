@@ -12,6 +12,8 @@ final class CardFlight {
         case largeCard
         /// The label changes to the one in the sheet on the way. If it's `nil`, the card isn't in a case yet, and that appears.
         case grid(label: GradedCardDetails?)
+        /// A real card that the camera sees. Its picture turns into the card's image on the way.
+        case camera(picture: Image, angle: Angle)
     }
 
     /// While this is `true`, the card has to be hidden where it's going.
@@ -32,6 +34,8 @@ final class CardFlight {
     @ObservationIgnored private var window: UIWindow?
     /// The image of the card's front, if it had loaded. Keeps the card in the sheet from starting out blank.
     @ObservationIgnored private(set) var image: Image?
+    /// The printing that `image` is of.
+    @ObservationIgnored private(set) var printingID: UUID?
 
     /// How long the copy of the card is there before it takes over the backdrop. A new window takes a few frames to
     /// appear, and the backdrop would flash if it wasn't there yet.
@@ -48,12 +52,15 @@ final class CardFlight {
         guard let scene = card.scene else { return }
         isFlying = true
         image = card.image
+        printingID = card.item.summary.printingID
 
         let controller: UIViewController = switch origin {
         case .largeCard:
             UIHostingController(rootView: FlyingCard(flight: self, card: card))
         case .grid(let label):
             UIHostingController(rootView: FlyingGridCard(flight: self, card: card, label: label))
+        case .camera(let picture, let angle):
+            UIHostingController(rootView: FlyingScannedCard(flight: self, card: card, picture: picture, angle: angle))
         }
         controller.view.backgroundColor = .clear
         let window = UIWindow(windowScene: scene)
@@ -242,6 +249,49 @@ private struct FlyingGridCard: View {
                 frame = destination
                 isInCase = true
                 label = flight.destinationLabel ?? card.item.variantDetails
+            } completion: {
+                flight.finishLanding(at: destination)
+            }
+        }
+    }
+}
+
+/// A card that the camera sees. It turns upright and gets its case on the way to the sheet.
+private struct FlyingScannedCard: View {
+    let flight: CardFlight
+    let card: ExpandedCard
+    let picture: Image
+
+    @State private var frame: CGRect
+    @State private var angle: Angle
+    @State private var isInCase = false
+
+    init(flight: CardFlight, card: ExpandedCard, picture: Image, angle: Angle) {
+        self.flight = flight
+        self.card = card
+        self.picture = picture
+        _frame = State(initialValue: MovingCard<FlyingCardImage>.frame(around: card.frame))
+        _angle = State(initialValue: angle)
+    }
+
+    var body: some View {
+        MovingCard(details: card.item.details, isInCase: isInCase, frame: frame, angle: angle) {
+            FlyingCardImage(card: card)
+                .overlay {
+                    picture.resizable()
+                        .clipShape(CardShape())
+                        .opacity(isInCase ? 0 : 1)
+                }
+        }
+        .ignoresSafeArea()
+        .opacity(flight.isCanceled ? 0 : 1)
+        .accessibilityHidden(true)
+        .onChange(of: flight.destination) { _, destination in
+            guard let destination else { return }
+            withAnimation(.spring(duration: 0.55, bounce: 0.15)) {
+                frame = destination
+                angle = .zero
+                isInCase = true
             } completion: {
                 flight.finishLanding(at: destination)
             }

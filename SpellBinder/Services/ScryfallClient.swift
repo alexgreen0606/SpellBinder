@@ -137,6 +137,7 @@ nonisolated enum ScryfallClient {
     }
 
     struct ImageURIs: Decodable, Sendable {
+        let small: URL
         let normal: URL
         let large: URL
         /// Just the artwork.
@@ -198,6 +199,33 @@ nonisolated enum ScryfallClient {
             await onPageLoad(page.data)
         }
         return cards
+    }
+
+    /// The card whose name is the most like this one, which can have mistakes. `nil` if there's none, or too many.
+    @concurrent
+    static func card(namedLike name: String) async throws -> CardResult? {
+        let url = URL(string: "https://api.scryfall.com/cards/named")!
+            .appending(queryItems: [URLQueryItem(name: "fuzzy", value: name)])
+        return try await load(CardResult.self, for: URLRequest(url: url))
+    }
+
+    /// The printings of a card with everything that's given, newest first. Just the first page, because only basic lands have
+    /// more.
+    @concurrent
+    static func printings(
+        oracleID: UUID,
+        setCode: String? = nil,
+        number: String? = nil,
+        year: String? = nil
+    ) async throws -> [CardResult] {
+        let filters = [
+            "oracleid:\(oracleID.uuidString.lowercased())",
+            setCode.map { "set:\"\($0)\"" },
+            number.map { "cn:\"\($0)\"" },
+            year.map { "year:\($0)" },
+        ]
+        let query = filters.compactMap(\.self).joined(separator: " ")
+        return try await page(at: searchURL(query: query, order: "released", unique: "prints")).data
     }
 
     /// The languages that a printing comes in: English first, then by name.
@@ -321,6 +349,16 @@ nonisolated enum ScryfallClient {
         return try await page(for: request).data
     }
 
+    /// Scryfall answered, but not with what was asked for.
+    struct ResponseError: Error {
+        let statusCode: Int
+
+        /// Whether it was asked too often, and doesn't answer for a while.
+        var isRateLimit: Bool { statusCode == 429 }
+        /// Whether the same request can still work later.
+        var isTemporary: Bool { isRateLimit || statusCode >= 500 }
+    }
+
     @concurrent
     static func page(at url: URL) async throws -> CardPage {
         try await page(for: URLRequest(url: url))
@@ -347,8 +385,8 @@ nonisolated enum ScryfallClient {
         case 404:
             // Scryfall reports "no matches" as a 404.
             return nil
-        default:
-            throw URLError(.badServerResponse)
+        case let statusCode:
+            throw ResponseError(statusCode: statusCode ?? 0)
         }
 
         let decoder = JSONDecoder()

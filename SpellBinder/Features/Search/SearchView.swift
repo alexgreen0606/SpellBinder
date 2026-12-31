@@ -12,7 +12,9 @@ struct SearchView: View {
     @State private var search = CardSearch()
     @State private var setSearch = SetSearch()
     @State private var cardPresenter = CardPresenter()
+    @State private var isScanning = false
     @FocusState private var isSearchFocused: Bool
+    @Namespace private var cameraNamespace
 
     private var query: CardSearch.Query {
         CardSearch.Query(
@@ -43,9 +45,33 @@ struct SearchView: View {
                             ColorFilterBar(selection: $selectedColors)
                         }
                     }
+                    if category == .cards {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Scan Cards", systemImage: "camera", action: openCamera)
+                        }
+                        .matchedTransitionSource(id: "camera", in: cameraNamespace)
+                    }
                 }
         }
+        .fullScreenCover(isPresented: $isScanning) {
+            CardScannerView()
+                .navigationTransition(.zoom(sourceID: "camera", in: cameraNamespace))
+        }
         .cardDetails(cardPresenter)
+    }
+
+    private func openCamera() {
+        guard isSearchFocused else {
+            isScanning = true
+            return
+        }
+        isSearchFocused = false
+        Task {
+            // The search field has to start moving down first. Otherwise it would still be in the middle of the screen when
+            // the camera closes, and only move then.
+            try? await Task.sleep(for: .milliseconds(100))
+            isScanning = true
+        }
     }
 
     private var categoryPicker: some View {
