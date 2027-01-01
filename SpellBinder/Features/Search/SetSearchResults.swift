@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A list of the sets whose name matches `text`. Tapping one opens it.
+/// A list of the sets whose name or code matches `text`, or every set if there is none. Tapping one opens it.
 struct SetSearchResults: View {
     let search: SetSearch
     let text: String
@@ -16,23 +16,19 @@ struct SetSearchResults: View {
 
     @ViewBuilder
     private var content: some View {
-        if name.isEmpty {
-            ContentUnavailableView("Search for Sets", systemImage: "magnifyingglass")
-        } else {
-            switch search.phase {
-            case .loading:
-                Color.clear
-            case .loaded:
-                let sets = search.sets(named: name)
-                if sets.isEmpty {
-                    ContentUnavailableView("No Results for “\(name)”", systemImage: "magnifyingglass")
-                } else {
-                    list(of: sets)
-                }
-            case .failed:
-                LoadFailedView(title: "Couldn’t Load Sets") {
-                    await search.load()
-                }
+        switch search.phase {
+        case .loading:
+            Color.clear
+        case .loaded:
+            let sets = search.sets(matching: name)
+            if sets.isEmpty {
+                ContentUnavailableView("No Results for “\(name)”", systemImage: "magnifyingglass")
+            } else {
+                list(of: sets)
+            }
+        case .failed:
+            LoadFailedView(title: "Couldn’t Load Sets") {
+                await search.load()
             }
         }
     }

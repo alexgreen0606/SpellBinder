@@ -45,6 +45,11 @@ final class CollectionCard: CardEntry {
     var manaValue: Double?
     /// The letters of the card's colors, like `WU`. Empty if it's colorless.
     var colorCodes: String?
+    /// `nil` for cards without any. Counts anything that isn't a number, like `*`, as zero.
+    var power: Double?
+    var toughness: Double?
+    /// Empty if nobody knows. `nil` if it hasn't been loaded yet.
+    var artist: String?
     var imageURL: URL?
     /// A sharper version of the image at `imageURL`.
     var largeImageURL: URL?
@@ -87,6 +92,9 @@ final class CollectionCard: CardEntry {
         rarityName = card.rarityName
         manaValue = card.manaValue
         colorCodes = card.colorCodes
+        power = card.power
+        toughness = card.toughness
+        artist = card.artist
         imageURL = card.imageURL
         largeImageURL = card.largeImageURL
         artURL = card.artURL
@@ -206,6 +214,7 @@ final class CollectionCard: CardEntry {
     /// Whether it was saved by an older version of the app that didn't know about every detail.
     var isMissingDetails: Bool {
         largeImageURL == nil || artURL == nil || foilTreatmentName == nil || rarityName == nil || hasBackImages == nil
+            || artist == nil
     }
 
     /// Turns every copy into another printing, finish, or language.
@@ -228,6 +237,9 @@ final class CollectionCard: CardEntry {
         rarityName = card.rarityName
         manaValue = card.manaValue
         colorCodes = card.colorCodes
+        power = card.power
+        toughness = card.toughness
+        artist = card.artist ?? ""
         let images = card.images
         imageURL = images?.normal
         largeImageURL = images?.large

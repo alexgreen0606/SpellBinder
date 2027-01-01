@@ -140,6 +140,7 @@ struct DestinationForm: View {
         }
         .softToolbars()
         .interactiveDismissDisabled()
+        .sensoryFeedback(.selection, trigger: destination)
         .onAppear {
             // Its button would go somewhere else behind this.
             navigator.notice = nil

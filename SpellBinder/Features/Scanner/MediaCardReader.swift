@@ -305,6 +305,6 @@ nonisolated struct MediaCardReader: Sendable {
 nonisolated private extension CardText {
     /// Whether there's enough text for a card, and not just for something with the same shape.
     var isProbablyCard: Bool {
-        identifiesPrinting || hasCredits || nameLines.contains { $0.count(where: \.isLetter) > 3 }
+        hasCardDetails || nameLines.contains { $0.count(where: \.isLetter) > 3 }
     }
 }

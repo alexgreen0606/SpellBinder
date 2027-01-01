@@ -141,11 +141,12 @@ final class CardPresenter {
             return
         }
 
-        flight.start(card, from: .grid(label: label))
+        flight.start(card, from: .grid(label: label), fadesIn: true)
         Task {
             try? await Task.sleep(for: .seconds(CardFlight.gridHandoverDuration))
-            hiddenCardID = item.id
             open(card, flight)
+            await flight.waitUntilVisible()
+            hiddenCardID = item.id
             await showHiddenCardBehindSheet()
         }
     }

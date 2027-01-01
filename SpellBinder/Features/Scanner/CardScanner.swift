@@ -13,6 +13,14 @@ final class CardScanner {
         case unavailable
     }
 
+    /// How far along a card in view is.
+    enum CardState {
+        /// It's surely a card, but it isn't known yet which one.
+        case searching
+        /// It was recognized, even if it doesn't count again.
+        case identified
+    }
+
     /// Why a card that's in view isn't recognized.
     enum Problem {
         case unreadable
@@ -52,7 +60,8 @@ final class CardScanner {
     private let isContinuous: Bool
     private(set) var phase = Phase.starting
     private(set) var cards: [CardCamera.Card] = []
-    private(set) var isSearching = false
+    /// Leaves out everything in view that only has the shape of a card so far.
+    private(set) var states: [UUID: CardState] = [:]
     private(set) var problem: Problem?
     var isFlashOn = false {
         didSet { camera.setTorch(isFlashOn) }
@@ -111,7 +120,7 @@ final class CardScanner {
             // Stops the camera.
             updates.cancel()
             cards = []
-            isSearching = false
+            states = [:]
             problem = nil
         }
 
@@ -133,6 +142,7 @@ final class CardScanner {
             knownCards = []
         }
         let ids = Set(cards.map(\.id))
+        states = states.filter { ids.contains($0.key) }
         attempts = attempts.filter { ids.contains($0.key) }
         firstSightings = firstSightings.filter { ids.contains($0.key) }
         for id in ids where firstSightings[id] == nil {
@@ -170,6 +180,7 @@ final class CardScanner {
         }
         if let knownPicture = knownCards.last(where: { $0.cardID == card.id })?.picture,
            await Self.isSameCard(knownPicture, picture.image) {
+            states[card.id] = .identified
             startOver(card.id)
             return nil
         }
@@ -191,8 +202,8 @@ final class CardScanner {
             return await scannedCard(printing, card: card, picture: picture)
         }
 
-        isSearching = true
-        defer { isSearching = false }
+        // If one was already identified, this is another card in the same place.
+        states[card.id] = query.text.hasCardDetails ? .searching : nil
         do {
             guard let printing = try await CardMatcher.printing(for: query, picture: picture.image, pacer: pacer) else {
                 attempts[card.id]?.recognition.noteFailure()
@@ -236,6 +247,7 @@ final class CardScanner {
                 return nil
             }
         }
+        states[cardID] = .identified
         startOver(cardID)
         return nil
     }
@@ -246,6 +258,7 @@ final class CardScanner {
         card: CardCamera.Card,
         picture: CardCamera.Picture
     ) async -> ScannedCard? {
+        states[card.id] = .identified
         let image = isContinuous ? nil : await Self.image(of: printing)
         guard !Task.isCancelled else { return nil }
         knownCards.append(KnownCard(printing: printing, cardID: card.id, picture: picture.image))
@@ -272,6 +285,9 @@ final class CardScanner {
         attempt.recognition.add(text)
         attempt.nextTry = .now + .milliseconds(attempt.isProblem ? 1000 : 100)
         attempts[cardID] = attempt
+        if states[cardID] == nil, attempt.recognition.text.hasCardDetails {
+            states[cardID] = .searching
+        }
         updateProblem()
         return attempt.recognition
     }
@@ -282,9 +298,18 @@ final class CardScanner {
         updateProblem()
     }
 
-    /// Any card in view can be the one with a problem.
+    /// Any card in view can be the one with a problem. If it isn't sure that it's a card, it has to be what the user is pointing
+    /// the camera at.
     private func updateProblem() {
-        problem = attempts.values.contains(where: \.isProblem) ? .unreadable : nil
+        let hasProblem = attempts.contains { id, attempt in
+            attempt.isProblem && (states[id] != nil || isInFocus(id))
+        }
+        problem = hasProblem ? .unreadable : nil
+    }
+
+    private func isInFocus(_ cardID: UUID) -> Bool {
+        guard let card = cards.first(where: { $0.id == cardID }) else { return false }
+        return preview?.isInFocus(card.quad) == true
     }
 
     /// Doesn't wait long for it, because the details can load it too.

@@ -79,8 +79,7 @@ struct CollectionCardStack: Identifiable {
         CollectionItems(copies: copies.map { CollectionItems.Copies(card: $0, quantity: $0.quantity) })
     }
 
-    /// Every copy of the card in the same place, including ones that are shown separately, like when they're sorted by when
-    /// they were added.
+    /// Every copy of the card in the same place, including ones that aren't part of this stack.
     var withAllCopiesInPlace: CollectionCardStack {
         guard let copyID = card.copyID,
               let printings = try? card.modelContext?.fetch(

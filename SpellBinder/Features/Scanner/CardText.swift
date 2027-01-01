@@ -24,6 +24,9 @@ nonisolated struct CardText: Hashable, Sendable {
         number != nil && (setCode != nil || year != nil)
     }
 
+    /// Whether it has something that hardly anything but a card does. Other things with the same shape can have a title too.
+    var hasCardDetails: Bool { identifiesPrinting || hasCredits }
+
     /// Adds what's missing from another look at the same card.
     func completed(with other: CardText) -> CardText {
         var text = self

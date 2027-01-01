@@ -13,9 +13,6 @@ struct SetPage: View {
     }
 
     // Leaves out what's the same for every card in a set.
-    private static let criteria = CardSorting.Criterion.allCases.filter {
-        ![.dateAdded, .set, .quantity].contains($0)
-    }
     private static let groupings = CardGrouping.allCases.filter { $0 != .set }
 
     let set: ScryfallClient.CardSet
@@ -23,7 +20,7 @@ struct SetPage: View {
     @Environment(CollectionNavigator.self) private var navigator
     @Environment(CardPrices.self) private var prices
     // Not saved. Cards load by number, so in any other order, they would move around while the rest load.
-    @State private var sorting = CardSorting(criterion: .number, direction: .ascending)
+    @State private var sorting = CardSorting(criterion: .set)
     @State private var grouping = CardGrouping.ungrouped
     @State private var setCards: SetCards
     /// How often the user asked to load the cards again.
@@ -171,7 +168,6 @@ struct SetPage: View {
             CollectionViewMenu(
                 sorting: $sorting,
                 grouping: $grouping,
-                criteria: Self.criteria,
                 groupings: Self.groupings
             )
         }
@@ -203,6 +199,7 @@ struct SetPage: View {
                         : Dictionary(uniqueKeysWithValues: setCards.cards.map { ($0.id, 1) })
                 }
             }
+            .font(.toolbarText)
             // Would leave out the ones that are still loading.
             .disabled(!isLoaded)
         }

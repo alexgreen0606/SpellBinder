@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Finds sets by name. Loads all of them once, so searching them doesn't have to wait for anything.
+/// Finds sets by name or code, or all of them without one. Loads all of them once, so searching them doesn't have to wait for anything.
 @Observable
 final class SetSearch {
     enum Phase {
@@ -12,7 +12,7 @@ final class SetSearch {
 
     private struct Entry {
         let set: ScryfallClient.CardSet
-        /// The words of its name, with a space between them.
+        /// What a `SetQuery` looks at.
         let searchableName: String
     }
 
@@ -25,7 +25,7 @@ final class SetSearch {
         phase = .loading
         do {
             let sets = try await ScryfallClient.allSets()
-            entries = sets.map { Entry(set: $0, searchableName: Self.words(in: $0.name).joined(separator: " ")) }
+            entries = sets.map { Entry(set: $0, searchableName: SetQuery.searchableName(of: $0.name)) }
             phase = .loaded
         } catch {
             // It only gets canceled when the results go away. They load again once they're back.
@@ -35,22 +35,13 @@ final class SetSearch {
         }
     }
 
-    /// The sets whose name contains every word in `text`: exact matches first, then names that start with it, then the
-    /// others. Newest first within each, with main sets before the ones that go with them.
-    func sets(named text: String) -> [ScryfallClient.CardSet] {
-        let words = Self.words(in: text)
-        guard !words.isEmpty else { return [] }
-        let searchedName = words.joined(separator: " ")
-        let matches = entries
-            .filter { entry in words.allSatisfy(entry.searchableName.contains) }
-            .map { entry in
-                let rank = if entry.searchableName == searchedName {
-                    0
-                } else {
-                    entry.searchableName.hasPrefix(searchedName) ? 1 : 2
-                }
-                return (set: entry.set, rank: rank)
-            }
+    /// The sets whose name or code matches `text`: exact matches first, then ones that start with it, then the others. Newest
+    /// first within each, with main sets before the ones that go with them. Every set if there's no text.
+    func sets(matching text: String) -> [ScryfallClient.CardSet] {
+        let query = SetQuery(text)
+        let matches = entries.compactMap { entry in
+            query.rank(searchableName: entry.searchableName, code: entry.set.code).map { (set: entry.set, rank: $0) }
+        }
         return matches.sorted { first, second in
             if first.rank != second.rank {
                 return first.rank < second.rank
@@ -66,9 +57,5 @@ final class SetSearch {
             return first.set.name.localizedStandardCompare(second.set.name) == .orderedAscending
         }
         .map(\.set)
-    }
-
-    private static func words(in text: String) -> [String] {
-        ScryfallClient.searchWords(in: text.folding(options: .diacriticInsensitive, locale: nil))
     }
 }

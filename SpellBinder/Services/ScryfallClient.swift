@@ -51,12 +51,22 @@ nonisolated enum ScryfallClient {
         let foilTreatment: FoilTreatment?
         /// The market price in US dollars of each finish that has one.
         let prices: [CardFinish: Decimal]
+        /// The same in euros.
+        let euroPrices: [CardFinish: Decimal]
+        /// The price on Magic Online, in event tickets.
+        let ticketPrice: Decimal?
+        /// `nil` for cards without any. Counts anything that isn't a number, like `*`, as zero.
+        let power: Double?
+        let toughness: Double?
+        let artist: String?
+        /// How many cards are more popular in Penny Dreadful, plus one. `nil` if it isn't ranked.
+        let pennyRank: Int?
         let facts: CardFacts
         let links: CardLinks
 
         private enum CodingKeys: String, CodingKey {
             case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
-            case promoTypes, imageUris, cardFaces, releasedAt, rarity, cmc, colors
+            case promoTypes, imageUris, cardFaces, releasedAt, rarity, cmc, colors, artist, pennyRank
         }
 
         init(from decoder: any Decoder) throws {
@@ -86,8 +96,16 @@ nonisolated enum ScryfallClient {
             foilTreatment = FoilTreatment(
                 promoTypes: try container.decodeIfPresent([String].self, forKey: .promoTypes) ?? []
             )
-            prices = try container.decode(Prices.self, forKey: .prices).byFinish
-            facts = try CardFacts(from: decoder)
+            let prices = try container.decode(Prices.self, forKey: .prices)
+            self.prices = prices.byFinish
+            euroPrices = prices.eurosByFinish
+            ticketPrice = Prices.price(from: prices.tix)
+            artist = try container.decodeIfPresent(String.self, forKey: .artist) ?? sides.first?.artist
+            pennyRank = try container.decodeIfPresent(Int.self, forKey: .pennyRank)
+            let facts = try CardFacts(from: decoder)
+            power = facts.faces.first?.power.map(Self.number)
+            toughness = facts.faces.first?.toughness.map(Self.number)
+            self.facts = facts
             links = try CardLinks(from: decoder)
             // Reversible cards only have an oracle ID on their faces.
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
@@ -111,16 +129,30 @@ nonisolated enum ScryfallClient {
             return names.joined(separator: " // ")
         }
 
+        /// The number that a power or toughness like `3`, `*`, or `1+*` starts with.
+        private static func number(in stat: String) -> Double {
+            Double(stat.prefix { $0.isNumber || $0 == "." || $0 == "-" }) ?? 0
+        }
+
         /// Scryfall sends prices as text, or `null` if it doesn't know them.
         private struct Prices: Decodable {
             let usd: String?
             let usdFoil: String?
             let usdEtched: String?
+            let eur: String?
+            let eurFoil: String?
+            let tix: String?
 
             var byFinish: [CardFinish: Decimal] {
-                [.regular: usd, .foil: usdFoil, .etched: usdEtched].compactMapValues { price in
-                    price.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
-                }
+                [.regular: usd, .foil: usdFoil, .etched: usdEtched].compactMapValues(Self.price)
+            }
+
+            var eurosByFinish: [CardFinish: Decimal] {
+                [.regular: eur, .foil: eurFoil].compactMapValues(Self.price)
+            }
+
+            static func price(from text: String?) -> Decimal? {
+                text.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
             }
         }
 
@@ -131,6 +163,7 @@ nonisolated enum ScryfallClient {
             let imageUris: ImageURIs?
             let cmc: Double?
             let colors: [String]?
+            let artist: String?
 
             var printedName: String { flavorName ?? name }
         }
@@ -148,27 +181,50 @@ nonisolated enum ScryfallClient {
         let data: [CardResult]
         /// The next page of results, if there is one.
         let nextPage: URL?
+        /// How many results there are on all pages together. `nil` if it isn't from a search.
+        var totalCards: Int?
     }
 
-    /// The first page of cards whose name contains every word in `name`: exact matches first, then
-    /// most popular.
+    /// The first page of cards that match `filters` and whose name contains every word in `name`. If the most popular ones go
+    /// first, exact matches go before those. Every card matches if there's no name and no filters.
     ///
     /// Only includes cards with at least one of `colors`, or only colorless cards if it's empty.
     /// Includes every card if it's `nil`.
     @concurrent
     static func searchCards(
         named name: String,
-        colors: Set<ManaColor>?
+        colors: Set<ManaColor>?,
+        filters: CardFilters = CardFilters(),
+        sorting: CardSorting = .mostPopular
     ) async throws -> CardPage {
         let words = searchWords(in: name)
-        guard !words.isEmpty else { return CardPage(data: [], nextPage: nil) }
-
-        var filters = words.map { "name:\($0)" }
-        if let colors {
-            filters.append(colorFilter(for: colors))
+        // Nothing matches a name that's just punctuation.
+        guard !words.isEmpty || name.isEmpty || !filters.terms.isEmpty else {
+            return CardPage(data: [], nextPage: nil)
         }
-        let query = filters.joined(separator: " ")
-        let page = try await page(at: searchURL(query: query, order: "edhrec"))
+
+        var terms = words.map { "name:\($0)" }
+        if words.isEmpty, filters.terms.isEmpty {
+            // Scryfall can't search for nothing. This is true for every card.
+            terms.append("manavalue>=0")
+        }
+        if let colors {
+            terms.append(colorFilter(for: colors))
+        }
+        terms += filters.searchTerms
+        let url = searchURL(
+            query: terms.joined(separator: " "),
+            order: sorting.criterion.scryfallName,
+            direction: sorting.direction == .ascending ? "asc" : "desc"
+        )
+        let page: CardPage
+        do {
+            page = try await self.page(at: url)
+        } catch let error as ResponseError where error.statusCode == 400 {
+            // The user can type anything into some filters. Nothing matches if Scryfall doesn't understand any of it.
+            return CardPage(data: [], nextPage: nil)
+        }
+        guard sorting == .mostPopular, !words.isEmpty else { return page }
 
         let isExactMatch = { (card: CardResult) in
             searchWords(in: card.name) == words || searchWords(in: card.printedName) == words
@@ -179,24 +235,23 @@ nonisolated enum ScryfallClient {
         )
     }
 
-    /// All of a card's printings, newest first. Calls `onPageLoad` with each page of them as it loads, and waits for that
-    /// before loading the next one.
+    /// The first page of a card's printings, newest first. That's all of them for most cards.
     @concurrent
-    @discardableResult
-    static func allPrintings(
-        oracleID: UUID,
-        onPageLoad: @MainActor @Sendable ([CardResult]) async -> Void = { _ in }
-    ) async throws -> [CardResult] {
+    static func firstPrintings(oracleID: UUID) async throws -> CardPage {
         let query = "oracleid:\(oracleID.uuidString.lowercased())"
-        var page = try await page(at: searchURL(query: query, order: "released", unique: "prints"))
+        return try await page(at: searchURL(query: query, order: "released", unique: "prints"))
+    }
+
+    /// All of a card's printings, newest first.
+    @concurrent
+    static func allPrintings(oracleID: UUID) async throws -> [CardResult] {
+        var page = try await firstPrintings(oracleID: oracleID)
         var cards = page.data
-        await onPageLoad(page.data)
         // Basic lands have enough printings to need several pages.
         while let nextPage = page.nextPage {
             try await Task.sleep(for: .milliseconds(500))
             page = try await self.page(at: nextPage)
             cards += page.data
-            await onPageLoad(page.data)
         }
         return cards
     }
@@ -273,6 +328,9 @@ nonisolated enum ScryfallClient {
         let cardCount: Int
         /// The code of the main set, for ones that go with another.
         let parentSetCode: String?
+        /// The code and name of the block that it's part of, if any.
+        let blockCode: String?
+        let block: String?
         /// An SVG file.
         let iconSvgUri: URL
 
@@ -291,6 +349,20 @@ nonisolated enum ScryfallClient {
             throw URLError(.badServerResponse)
         }
         return list.data
+    }
+
+    /// Every value of something that cards can have, like `creature-types`. See https://scryfall.com/docs/api/catalogs.
+    @concurrent
+    static func catalog(_ name: String) async throws -> [String] {
+        struct Catalog: Decodable {
+            let data: [String]
+        }
+
+        let url = URL(string: "https://api.scryfall.com/catalog")!.appending(component: name)
+        guard let catalog = try await load(Catalog.self, for: URLRequest(url: url)) else {
+            throw URLError(.badServerResponse)
+        }
+        return catalog.data
     }
 
     /// Where to load the first page of a set's cards from, by collector number. Includes tokens and everything else that
@@ -394,10 +466,16 @@ nonisolated enum ScryfallClient {
         return try decoder.decode(type, from: data)
     }
 
-    private static func searchURL(query: String, order: String, unique: String = "cards") -> URL {
+    private static func searchURL(
+        query: String,
+        order: String,
+        direction: String = "auto",
+        unique: String = "cards"
+    ) -> URL {
         URL(string: "https://api.scryfall.com/cards/search")!.appending(queryItems: [
             URLQueryItem(name: "q", value: query),
             URLQueryItem(name: "order", value: order),
+            URLQueryItem(name: "dir", value: direction),
             URLQueryItem(name: "unique", value: unique),
         ])
     }
@@ -428,5 +506,27 @@ nonisolated enum ScryfallClient {
             .filter { $0 != "'" && $0 != "’" }
             .split { !$0.isLetter && !$0.isNumber }
             .map(String.init)
+    }
+}
+
+private nonisolated extension CardSorting.Criterion {
+    var scryfallName: String {
+        switch self {
+        case .name: "name"
+        case .releaseDate: "released"
+        case .set: "set"
+        case .rarity: "rarity"
+        case .color: "color"
+        case .usd: "usd"
+        case .eur: "eur"
+        case .tix: "tix"
+        case .manaValue: "cmc"
+        case .power: "power"
+        case .toughness: "toughness"
+        case .artist: "artist"
+        case .edhrecRank: "edhrec"
+        case .pennyRank: "penny"
+        case .review: "review"
+        }
     }
 }

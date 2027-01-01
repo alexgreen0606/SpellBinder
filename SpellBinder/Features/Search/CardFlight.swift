@@ -32,6 +32,7 @@ final class CardFlight {
     /// Whether the copy is fading out, because the card's place never appeared.
     fileprivate private(set) var isCanceled = false
     @ObservationIgnored private var window: UIWindow?
+    @ObservationIgnored private var fadesIn = false
     /// The image of the card's front, if it had loaded. Keeps the card in the sheet from starting out blank.
     @ObservationIgnored private(set) var image: Image?
     /// The printing that `image` is of.
@@ -43,12 +44,18 @@ final class CardFlight {
     /// The same for a card without a backdrop. Nobody notices if the original is still there for a moment, because the
     /// copy is right on top of it.
     static let gridHandoverDuration = 0.05
+    /// How long a copy fades in while it waits for the sheet. About as long as that takes.
+    fileprivate static let fadeInDuration = 0.35
     /// How long a sheet takes to slide in and stop completely.
     private static let sheetDuration = Duration.seconds(0.6)
 
     /// Covers a card with a copy that stays put until it knows where to land.
-    func start(_ card: ExpandedCard, from origin: Origin = .largeCard) {
+    ///
+    /// A card from a grid can be blurred behind a toolbar, and the copy would suddenly appear in front of that. If `fadesIn` is
+    /// `true`, it fades in instead. The original has to stay until `waitUntilVisible` is done.
+    func start(_ card: ExpandedCard, from origin: Origin = .largeCard, fadesIn: Bool = false) {
         end()
+        self.fadesIn = fadesIn
         guard let scene = card.scene else { return }
         isFlying = true
         image = card.image
@@ -62,13 +69,7 @@ final class CardFlight {
         case .camera(let picture, let angle):
             UIHostingController(rootView: FlyingScannedCard(flight: self, card: card, picture: picture, angle: angle))
         }
-        controller.view.backgroundColor = .clear
-        let window = UIWindow(windowScene: scene)
-        window.windowLevel = .normal + 1
-        window.backgroundColor = .clear
-        window.isUserInteractionEnabled = false
-        window.rootViewController = controller
-        window.isHidden = false
+        let window = UIWindow(floating: controller, in: scene, fadesIn: fadesIn)
         self.window = window
 
         Task { [weak self] in
@@ -97,6 +98,9 @@ final class CardFlight {
         destinationLabel = label ?? destinationLabel
         if sheetStart == nil {
             sheetStart = .now
+            if fadesIn {
+                window?.finishFadingIn()
+            }
         }
         destination = frame
     }
@@ -130,6 +134,15 @@ final class CardFlight {
         }
     }
 
+    /// Waits until the copy covers the original completely, or starts to move.
+    func waitUntilVisible() async {
+        guard fadesIn else { return }
+        let end = ContinuousClock.now + .seconds(Self.fadeInDuration)
+        while window != nil, destination == nil, .now < end, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     /// Waits until the copy is gone.
     func waitUntilEnd() async {
         while window != nil, !Task.isCancelled {
@@ -148,6 +161,34 @@ final class CardFlight {
         sheetStart = nil
         window?.isHidden = true
         window = nil
+    }
+}
+
+extension UIWindow {
+    /// Shows something above everything else in the scene, which stays usable behind it.
+    convenience init(floating controller: UIViewController, in scene: UIWindowScene, fadesIn: Bool = false) {
+        self.init(windowScene: scene)
+        controller.view.backgroundColor = .clear
+        windowLevel = .normal + 1
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        rootViewController = controller
+        isHidden = false
+        guard fadesIn else { return }
+        alpha = 0
+        // Otherwise every layer would fade on its own, and the case would shine through the card. SwiftUI ignores this for its view.
+        layer.allowsGroupOpacity = true
+        // Not SwiftUI's animation, because that would stop while the app is busy with opening a sheet.
+        UIView.animate(withDuration: CardFlight.fadeInDuration, delay: 0, options: .curveEaseInOut) {
+            self.alpha = 1
+        }
+    }
+
+    /// Fades in the rest quickly, because what's in it starts to move.
+    func finishFadingIn() {
+        UIView.animate(withDuration: 0.1, delay: 0, options: .beginFromCurrentState) {
+            self.alpha = 1
+        }
     }
 }
 

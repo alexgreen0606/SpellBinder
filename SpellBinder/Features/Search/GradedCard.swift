@@ -96,7 +96,7 @@ struct GradedCardLabelHeight: DynamicProperty {
 }
 
 /// Stands in for glass, with light on its edge.
-private struct GradedCardCase: View {
+struct GradedCardCase: View {
     let isSelected: Bool
 
     var body: some View {

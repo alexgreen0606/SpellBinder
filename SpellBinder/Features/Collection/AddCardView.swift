@@ -18,8 +18,12 @@ struct AddCardView: View {
     @State private var cardPresenter = CardPresenter(allowsAdding: false)
     /// The image of the last card that loaded in the form.
     @State private var loadedImage: (cardID: UUID, image: Image)?
+    /// It doesn't zoom back into the button if it zoomed out of one.
+    @State private var slideDown = SheetSlideDown()
     /// The card whose variants to start with.
     private let startingCard: TappedCard?
+    /// Those variants, if they're already known.
+    private let knownPrintings: CardVariantPicker.KnownPrintings?
     /// Brings that card to its place among them.
     private let flight: CardFlight?
     /// Called once the card is added.
@@ -29,9 +33,13 @@ struct AddCardView: View {
 
     /// Starts with `destination` as the place to add to. Starts with the variants of `card` to choose from, or with an
     /// empty search if it's `nil`.
+    ///
+    /// The search is for the name that `card` shows, unless there are `knownPrintings`. “SpongeBob SquarePants” then starts with
+    /// “Jodah, the Unifier”.
     init(
         destination: CardPlace,
         card: TappedCard? = nil,
+        knownPrintings: CardVariantPicker.KnownPrintings? = nil,
         flight: CardFlight? = nil,
         isAboveSheet: Bool = false
     ) {
@@ -41,6 +49,7 @@ struct AddCardView: View {
         _draft = State(initialValue: draft)
         _isSearching = State(initialValue: true)
         startingCard = card
+        self.knownPrintings = knownPrintings
         self.flight = flight
         onAdd = {}
         self.isAboveSheet = isAboveSheet
@@ -53,6 +62,7 @@ struct AddCardView: View {
         _draft = State(initialValue: draft)
         _isSearching = State(initialValue: false)
         startingCard = nil
+        knownPrintings = nil
         flight = nil
         self.onAdd = onAdd
         isAboveSheet = false
@@ -69,6 +79,7 @@ struct AddCardView: View {
                 draft: $draft,
                 isSearching: $isSearching,
                 startingCard: startingCard,
+                knownPrintings: knownPrintings,
                 flight: flight,
                 changedQuantities: $changedQuantities,
                 isClosing: isAdded,
@@ -80,6 +91,7 @@ struct AddCardView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .close) {
+                            slideDown.prepare()
                             dismiss()
                         }
                     }
@@ -90,6 +102,7 @@ struct AddCardView: View {
                 }
         }
         .softToolbars()
+        .slidesDown(with: slideDown)
         .interactiveDismissDisabled()
         .allowsHitTesting(!isAdded)
         .onAppear {
@@ -116,6 +129,7 @@ struct AddCardView: View {
         try? modelContext.save()
         onAdd()
         let close = { [draft] in
+            slideDown.prepare()
             dismiss()
             navigator.notify(.add, cardCount: draft.quantity, to: [draft.destination])
         }

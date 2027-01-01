@@ -30,6 +30,7 @@ struct NodeColorPicker: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: selection)
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 

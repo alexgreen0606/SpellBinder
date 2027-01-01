@@ -28,7 +28,7 @@ struct CardDraft {
 }
 
 /// A form for adding a card or editing one. Choosing the card replaces the form with a search, which shows a grid of
-/// matching cards, then the tapped card's printings if several share its name.
+/// matching cards, then the tapped card's printings if there are several. It starts with those if there's already a card.
 struct CardForm: View {
     static let maxQuantity = 99
 
@@ -40,6 +40,8 @@ struct CardForm: View {
 
     /// Swaps the search and the form while a card slides between them.
     private static let fade = Animation.easeInOut(duration: 0.3)
+    /// How long the card slides.
+    static let slideDuration = 0.45
 
     @Binding var draft: CardDraft
     /// Has to start as `true` if there's no card yet.
@@ -50,6 +52,8 @@ struct CardForm: View {
     let loadingItem: LargeCardItem?
     /// Brings the card that the form starts with to its place, either in the form or among its variants.
     let flight: CardFlight?
+    /// The variants of the card that the search starts with, if they're already known.
+    let knownPrintings: CardVariantPicker.KnownPrintings?
     /// The new quantities of matching copies in the destination's library, for the ones that the user changed. The form doesn't show
     /// those copies if it's `nil`.
     let changedQuantities: Binding<[CollectionCardStack.ID: Int]>?
@@ -65,6 +69,10 @@ struct CardForm: View {
     @State private var searchText: String
     /// The search result whose printings are being shown, and where it was tapped.
     @State private var searchedCard: TappedCard?
+    /// Whether `searchedCard` is still the one that the search started with, which `knownPrintings` are for.
+    @State private var isStartingCard = true
+    /// Whether `searchedCard` is the chosen one, which the user wants to change.
+    @State private var isChangingCard = false
     /// The chosen card as it looks in the form.
     @State private var formCard: TappedCard?
     /// The latest card to slide between the search and the form.
@@ -75,17 +83,21 @@ struct CardForm: View {
     /// until then.
     @State private var destination: Destination?
     @State private var isChoosingDestination = false
+    /// How often the user chose another card or destination. Those can also change in other ways, like when the card loads.
+    @State private var changeCount = 0
     @Namespace private var destinationNamespace
     @FocusState private var isSearchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// If there's a `startingCard`, the search starts with its variants.
+    /// If there's a `startingCard`, the search starts with its variants. It's for the name that the card shows, or for its official
+    /// one if there are `knownPrintings`.
     init(
         draft: Binding<CardDraft>,
         isSearching: Binding<Bool>,
         maxQuantity: Int = Self.maxQuantity,
         loadingItem: LargeCardItem? = nil,
         startingCard: TappedCard? = nil,
+        knownPrintings: CardVariantPicker.KnownPrintings? = nil,
         flight: CardFlight? = nil,
         changedQuantities: Binding<[CollectionCardStack.ID: Int]>? = nil,
         isClosing: Bool = false,
@@ -97,12 +109,18 @@ struct CardForm: View {
         self.maxQuantity = maxQuantity
         self.loadingItem = loadingItem
         self.flight = flight
+        self.knownPrintings = knownPrintings
         self.changedQuantities = changedQuantities
         self.isClosing = isClosing
         self.cardPresenter = cardPresenter
         self.onImageLoad = onImageLoad
-        _search = State(initialValue: startingCard.map { CardSearch(startingWith: $0.card) } ?? CardSearch())
-        _searchText = State(initialValue: startingCard?.card.printedName ?? "")
+        let printing = startingCard?.card
+        let usesOfficialName = knownPrintings != nil
+        // The results for the official name start with a printing that shows that, and not with this one.
+        _search = State(
+            initialValue: printing.flatMap { usesOfficialName ? nil : CardSearch(startingWith: $0, named: $0.printedName) } ?? CardSearch()
+        )
+        _searchText = State(initialValue: (usesOfficialName ? printing?.name : printing?.printedName) ?? "")
         _searchedCard = State(initialValue: startingCard)
     }
 
@@ -130,6 +148,7 @@ struct CardForm: View {
                 copy(of: slidingCard, label: label)
             }
         }
+        .sensoryFeedback(.selection, trigger: changeCount)
         .onChange(of: isClosing) {
             // The card has to be in its place to fly out of the form.
             destination = nil
@@ -164,6 +183,12 @@ struct CardForm: View {
                     source: searchedCard,
                     hiddenCardID: destination == nil ? nil : slidingCard?.id,
                     flight: flight,
+                    knownPrintings: isStartingCard ? knownPrintings : nil,
+                    // The results have the card too, along with others that have a similar name.
+                    onOnlyPrinting: isChangingCard ? { self.searchedCard = nil } : nil,
+                    onMove: { card in
+                        slideCard(to: card.frame, label: card.label, in: .search)
+                    },
                     onSelect: choose
                 )
             }
@@ -172,15 +197,19 @@ struct CardForm: View {
             CardSearchField(
                 text: $searchText,
                 isFocused: $isSearchFocused,
-                // The keyboard would cover some of the variants.
-                takesFocus: searchedCard == nil,
+                // The keyboard would cover some of the variants. The user could be looking for another card, though.
+                takesFocus: searchedCard == nil || isChangingCard,
                 onCancel: endSearch
             )
                 .padding(.horizontal)
                 .padding(.bottom, 8)
         }
         .onChange(of: searchText) {
+            // It's still the one from before if it only just changed to the chosen card's.
+            guard !isChangingCard || searchText != draft.card?.name else { return }
             searchedCard = nil
+            isStartingCard = false
+            isChangingCard = false
         }
     }
 
@@ -235,13 +264,16 @@ struct CardForm: View {
         .padding(.horizontal)
     }
 
-    /// Starts by searching for the chosen card's name, if there is one. The card slides into the results.
+    /// Starts with the variants of the chosen card, if there is one, and its official name. The card slides to its place among them.
     private func beginSearch() {
         searchedCard = nil
+        isStartingCard = false
         destination = nil
+        isChangingCard = draft.card != nil
         if let card = draft.card {
-            search = CardSearch(startingWith: card)
-            searchText = card.printedName
+            search = CardSearch(startingWith: card, named: card.name)
+            searchText = card.name
+            searchedCard = TappedCard(card: card, frame: .zero, image: formCard?.id == card.id ? formCard?.image : nil)
             if !reduceMotion, let formCard, formCard.id == card.id {
                 slidingCard = formCard
                 slidingCard?.label = label(of: card)
@@ -257,12 +289,16 @@ struct CardForm: View {
 
     private func endSearch() {
         isSearching = false
+        isChangingCard = false
         searchedCard = nil
         destination = nil
     }
 
     /// Ends the search. The card slides into the form.
     private func choose(_ tappedCard: TappedCard) {
+        if tappedCard.card.id != draft.card?.id {
+            changeCount += 1
+        }
         draft.card = tappedCard.card
         slidingCard = tappedCard
         slidingCardHasCase = true
@@ -276,16 +312,15 @@ struct CardForm: View {
         isSearching = false
     }
 
-    /// Slides `slidingCard` to its place, if that's where it's going.
-    private func slideCard(to frame: CGRect, in place: Destination) {
+    /// Slides `slidingCard` to its place, if that's where it's going. `label` is what its case says there, or `nil` if it doesn't
+    /// have one.
+    private func slideCard(to frame: CGRect, label: GradedCardDetails?, in place: Destination) {
         guard destination == place else { return }
-        let frame = place == .form ? frame : MovingCard<CardSidesView>.frame(around: frame)
-        withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
+        let frame = label == nil ? MovingCard<CardSidesView>.frame(around: frame) : frame
+        withAnimation(.spring(duration: Self.slideDuration, bounce: 0.15)) {
             slidingCard?.frame = frame
-            slidingCardHasCase = place == .form
-            if place == .form, let card = slidingCard?.card {
-                slidingCard?.label = label(of: card)
-            }
+            slidingCardHasCase = label != nil
+            slidingCard?.label = label ?? slidingCard?.label
         } completion: {
             // The card's place may have moved in the meantime, and the card with it.
             guard destination == place, slidingCard?.frame == frame else { return }
@@ -304,10 +339,12 @@ struct CardForm: View {
             hiddenCardID: searchedCard?.id ?? (destination == .search ? slidingCard?.id : nil)
         ) { tappedCard in
             isSearchFocused = false
+            isChangingCard = false
             searchedCard = tappedCard
-        } onMove: { card, frame in
-            if card.id == slidingCard?.id {
-                slideCard(to: frame, in: .search)
+        } onMove: { card in
+            // Otherwise it goes to its variants, which are in front of these.
+            if card.id == slidingCard?.id, searchedCard == nil {
+                slideCard(to: card.frame, label: nil, in: .search)
             }
         }
         .animation(.easeOut(duration: 0.2)) { content in
@@ -356,6 +393,9 @@ struct CardForm: View {
         // Not on the button, because the sheet would get the text style of the header that it's in.
         .sheet(isPresented: $isChoosingDestination) {
             DestinationForm("Destination", destination: draft.destination) { destination in
+                if destination != draft.destination {
+                    changeCount += 1
+                }
                 draft.destination = destination
             }
             .navigationTransition(.zoom(sourceID: "destination", in: destinationNamespace))
@@ -398,7 +438,7 @@ struct CardForm: View {
                 frame: frame,
                 image: card.id == formCard?.id ? formCard?.image : nil
             )
-            slideCard(to: frame, in: .form)
+            slideCard(to: frame, label: label(of: card), in: .form)
             flight?.land(at: frame, label: label(of: card))
         } onLoad: { image in
             if card.id == formCard?.id {

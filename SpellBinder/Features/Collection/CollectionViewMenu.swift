@@ -7,9 +7,12 @@ import SwiftUI
 struct CollectionViewMenu: UIViewRepresentable {
     @Binding var sorting: CardSorting
     @Binding var grouping: CardGrouping
-    /// What the user can sort and group by.
-    var criteria = CardSorting.Criterion.allCases
+    /// What the user can group by.
     var groupings = CardGrouping.allCases
+    /// How many filters there are.
+    var filterCount = 0
+    /// Opens the filters.
+    var onFilter: (() -> Void)?
 
     func makeUIView(context: Context) -> CollectionViewMenuButton {
         let button = CollectionViewMenuButton()
@@ -18,7 +21,8 @@ struct CollectionViewMenu: UIViewRepresentable {
     }
 
     func updateUIView(_ button: CollectionViewMenuButton, context: Context) {
-        button.criteria = criteria
+        button.filterCount = filterCount
+        button.onFilter = onFilter
         button.groupings = groupings
         button.options = CollectionViewOptions(sorting: sorting, grouping: grouping)
         button.onChange = { options in
@@ -32,17 +36,77 @@ struct CollectionViewMenu: UIViewRepresentable {
     }
 }
 
+/// The same menu with filters, for a toolbar. Has a badge with how many there are.
+struct CollectionViewMenuItem: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    @Binding var sorting: CardSorting
+    @Binding var grouping: CardGrouping
+    let filterCount: Int
+    let onFilter: () -> Void
+
+    private static let size: CGFloat = 44
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: placement) {
+            CollectionViewMenu(
+                sorting: $sorting,
+                grouping: $grouping,
+                filterCount: filterCount,
+                onFilter: onFilter
+            )
+            .frame(width: Self.size, height: Self.size)
+            .glassBackground(in: .circle)
+            .overlay(alignment: .topTrailing) {
+                if filterCount > 0 {
+                    badge
+                }
+            }
+        }
+        // The toolbar's own glass would turn the badge into the color of the icon.
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    private var badge: some View {
+        Text(filterCount, format: .number)
+            .font(.system(size: 12))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(.red, in: .capsule)
+            .offset(x: 4, y: -4)
+            .allowsHitTesting(false)
+            // The button says it instead.
+            .accessibilityHidden(true)
+    }
+}
+
 /// Everything that the menu can change.
 private struct CollectionViewOptions: Equatable {
     var sorting = CardSorting()
     var grouping = CardGrouping.ungrouped
+
+    /// Changing it also starts with the direction that makes the most sense for the new one.
+    var criterion: CardSorting.Criterion {
+        get { sorting.criterion }
+        set {
+            guard newValue != criterion else { return }
+            sorting = CardSorting(criterion: newValue, direction: newValue.usualDirection)
+        }
+    }
 }
 
 final class CollectionViewMenuButton: UIButton {
     private static let sortMenuID = UIMenu.Identifier("sort")
     private static let groupMenuID = UIMenu.Identifier("group")
 
-    fileprivate var criteria: [CardSorting.Criterion] = []
+    fileprivate var filterCount = 0 {
+        didSet {
+            accessibilityValue = filterCount > 0 ? String(localized: "Filters: \(filterCount)") : nil
+        }
+    }
+    fileprivate var onFilter: (() -> Void)?
+    /// Whether to open the filters once the menu has closed.
+    private var opensFilters = false
     fileprivate var groupings: [CardGrouping] = []
     fileprivate var options = CollectionViewOptions()
     /// What's chosen in the menu, while it's open.
@@ -107,6 +171,12 @@ final class CollectionViewMenuButton: UIButton {
     }
 
     private func applyDraft() {
+        defer {
+            if opensFilters {
+                opensFilters = false
+                onFilter?()
+            }
+        }
         guard let draftOptions else { return }
         self.draftOptions = nil
         if draftOptions != options {
@@ -126,10 +196,12 @@ final class CollectionViewMenuButton: UIButton {
     private var filterAction: UIAction {
         UIAction(
             title: String(localized: "Filter"),
+            subtitle: filterCount > 0 ? String(localized: "\(filterCount) Active") : nil,
             image: UIImage(systemName: "line.3.horizontal.decrease"),
-            attributes: .keepsMenuPresented
-        ) { _ in
-            // TODO: Open the filters.
+            // TODO: Open the filters of the collection, the lists, and sets.
+            attributes: onFilter == nil ? .keepsMenuPresented : []
+        ) { [weak self] _ in
+            self?.opensFilters = true
         }
     }
 
@@ -152,8 +224,8 @@ final class CollectionViewMenuButton: UIButton {
             ),
             section(
                 "Sort By",
-                options: criteria,
-                selection: \.sorting.criterion,
+                options: CardSorting.Criterion.allCases,
+                selection: \.criterion,
                 name: \.name
             ),
         ]

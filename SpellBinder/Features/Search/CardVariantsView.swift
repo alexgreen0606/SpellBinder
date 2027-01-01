@@ -1,507 +1,554 @@
 import SwiftUI
 
-/// The selected variant of a card on one half, and a small grid of the first variants on the other. Tapping the
-/// card shows it large, so it needs `largeCard`. Tapping the grid opens it, so it needs `cardVariantGrid`.
+/// The selected variant of a card on one half, and a small grid of the first other ones on the other. If there are more than
+/// fit, the grid's last place says how many.
 ///
-/// The two are equally tall. How much of the width each one gets depends on the labels, so it can change a little along with
-/// the selection.
+/// Tapping the selected card shows it large, so it needs `largeCard`. Tapping another one selects it, and the two trade places.
+/// Tapping the last place opens a form with every variant, so it needs `cardVariantForm`.
+///
+/// The two halves are equally tall. How much of the width each one gets depends on the labels, so it can change a little along
+/// with the selection.
 struct CardVariantsView: View {
+    /// Everything that `selection` can be, in order. Has to include at least the ones that fit in the small grid.
     let variants: [LargeCardItem]
-    /// Whether there are more variants on the way, which the small grid waits for.
+    /// How many variants there are, including any that haven't loaded.
+    let totalCount: Int
+    /// Whether the first variants are still on the way. The small grid has placeholders until then. Use
+    /// `CardVariantPresenter.loadImages` before this changes, or the cards start out blank.
     let isLoading: Bool
     let selection: LargeCardItem
     let width: CGFloat
     /// The selected variant's image, if it has loaded somewhere else.
     let placeholder: Image?
     let isSelectionHidden: Bool
+    let namespace: Namespace.ID
+    /// Called when the user taps another variant. Use `CardVariantPresenter.swap` to select it.
+    let onSelect: (LargeCardItem) -> Void
     /// Called with the frame of the selected variant's case in global coordinates whenever it moves.
     let onSelectionMove: (CGRect) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(CardPresenter.self) private var cardPresenter
-    @Environment(CardVariantGridPresenter.self) private var gridPresenter
+    @Environment(CardVariantPresenter.self) private var variantPresenter
+    @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
     private var labelHeight = GradedCardLabelHeight()
 
-    var body: some View {
-        let lineCount = gridPresenter.slidingLineCount ?? selection.details.prices.count
-        let metrics = CardVariantMetrics(
-            width: width,
-            variants: variants,
-            selectionLineCount: lineCount,
-            labelHeight: labelHeight
-        )
-        HStack(alignment: .top, spacing: CardVariantMetrics.halfSpacing) {
-            selectedCard(lineCount: lineCount)
-                .frame(width: metrics.selectionWidth)
-            grid(metrics)
-        }
+    init(
+        variants: [LargeCardItem],
+        totalCount: Int,
+        isLoading: Bool,
+        selection: LargeCardItem,
+        width: CGFloat,
+        placeholder: Image?,
+        isSelectionHidden: Bool,
+        namespace: Namespace.ID,
+        onSelect: @escaping (LargeCardItem) -> Void,
+        onSelectionMove: @escaping (CGRect) -> Void
+    ) {
+        self.variants = variants
+        self.totalCount = totalCount
+        self.isLoading = isLoading
+        self.selection = selection
+        self.width = width
+        self.placeholder = placeholder
+        self.isSelectionHidden = isSelectionHidden
+        self.namespace = namespace
+        self.onSelect = onSelect
+        self.onSelectionMove = onSelectionMove
     }
 
-    private func selectedCard(lineCount: Int) -> some View {
-        var variant = selection
-        variant.details.labelLineCount = lineCount
-        return Button {
-            cardPresenter.open(selection.id, image: gridPresenter.images[selection.id] ?? placeholder)
+    private typealias Place = CardVariantMetrics.Place
+
+    private struct PlacedVariant: Identifiable {
+        struct ID: Hashable {
+            let variantID: UUID
+            /// Only if the user prefers less motion. The card then fades between its places, instead of sliding.
+            let place: Place?
+        }
+
+        let id: ID
+        let variant: LargeCardItem
+        let place: Place
+    }
+
+    private struct Contents {
+        /// Every card that's on screen, starting with the selected one.
+        let placedVariants: [PlacedVariant]
+        let shownInGrid: [LargeCardItem]
+        /// How many others don't fit in the grid.
+        let hiddenCount: Int
+    }
+
+    private var contents: Contents {
+        let shownInGrid = isLoading ? [] : variantPresenter.gridVariants(from: variants, selectedID: selection.id)
+        let hasMore = !isLoading && variants.count - 1 > shownInGrid.count
+        let placedVariants = [(selection, Place.selection)] + shownInGrid.enumerated().map { ($1, .grid($0)) }
+        return Contents(
+            placedVariants: placedVariants.map { variant, place in
+                PlacedVariant(
+                    id: PlacedVariant.ID(variantID: variant.id, place: reduceMotion ? place : nil),
+                    variant: variant,
+                    place: place
+                )
+            },
+            shownInGrid: shownInGrid,
+            hiddenCount: hasMore ? totalCount - 1 - shownInGrid.count : 0
+        )
+    }
+
+    var body: some View {
+        let contents = contents
+        let metrics = CardVariantMetrics(
+            width: width,
+            gridVariants: contents.shownInGrid,
+            selectionLineCount: selection.details.prices.count,
+            labelHeight: labelHeight
+        )
+        ZStack(alignment: .topLeading) {
+            // Not the card itself, because that can be on its way here.
+            Color.clear
+                .frame(width: metrics.selectionSize.width, height: metrics.selectionSize.height)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    variantPresenter.selectionDidMove(to: frame)
+                    onSelectionMove(frame)
+                }
+                .accessibilityHidden(true)
+            ForEach(contents.placedVariants) { placedVariant in
+                card(placedVariant, metrics: metrics)
+            }
+            if contents.hiddenCount > 0 {
+                countButton(contents.hiddenCount, frame: metrics.frame(at: CardVariantMetrics.placeCount - 1)) {
+                    variantPresenter.openGrid(
+                        of: variants,
+                        selection: selection,
+                        marksSelection: true,
+                        placeholder: placeholder,
+                        width: width,
+                        labelHeight: labelHeight,
+                        flippedCards: flippedCards,
+                        reduceMotion: reduceMotion
+                    ) {
+                        variantPresenter.isFormOpen = true
+                    }
+                }
+                    .zIndex(4)
+            }
+            if isLoading {
+                gridPlaceholder(metrics)
+                    .transition(.opacity)
+                    .zIndex(-1)
+            }
+        }
+        .frame(width: width, height: metrics.gridSize.height, alignment: .topLeading)
+    }
+
+    // MARK: - Cards
+
+    /// The same view in every place, so that it slides from one to another.
+    private func card(_ placedVariant: PlacedVariant, metrics: CardVariantMetrics) -> some View {
+        let place = placedVariant.place
+        let isSelection = place == .selection
+        let isSwapping = variantPresenter.swappedIDs.contains(placedVariant.variant.id)
+        let variant = metrics.labeled(placedVariant.variant, in: place)
+        let image = variantPresenter.images[variant.id] ?? (isSelection ? placeholder : nil)
+        let isHidden = variantPresenter.isAway(variant.id) || (isSelection && isSelectionHidden)
+
+        return Button { [variant] in
+            if isSelection {
+                cardPresenter.open(variant.id, image: variantPresenter.images[variant.id] ?? placeholder)
+            } else {
+                onSelect(variant)
+            }
         } label: {
             CardVariantCase(
                 variant: variant,
-                placeholder: gridPresenter.images[selection.id] ?? placeholder,
-                onLoad: { gridPresenter.images[selection.id] = $0 }
-            )
+                placeholder: image
+            ) { image in
+                variantPresenter.didLoad(image, of: placedVariant.variant.id)
+            }
         }
         .buttonStyle(.plain)
-        .cardSource(selection.id)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            gridPresenter.selectionFrame = frame
-            onSelectionMove(frame)
-        }
-        .opacity(isSelectionHidden || gridPresenter.isSelectionHidden ? 0 : 1)
-        // Fades to the next variant when another one is selected.
-        .id(selection.id)
-        .transition(.opacity)
+        .cardSource(variant.id)
+        .opacity(isHidden ? 0 : 1)
+        .allowsHitTesting(!isHidden)
+        .accessibilityHidden(isHidden)
+        .accessibilityAddTraits(isSelection ? .isSelected : [])
+        .modifier(CardPlacement(metrics.placement(for: place)))
+        // The two that swap go over the rest, with the new selection on top.
+        .zIndex(isSelection ? 3 : isSwapping ? 2 : 1)
+        .transition(
+            BehindCount(
+                isSliding: !reduceMotion && (isSelection || isSwapping),
+                selectionWidth: metrics.selectionSize.width,
+                frame: metrics.frame(at: CardVariantMetrics.placeCount - 1)
+            )
+        )
     }
 
-    /// Shimmers as a whole until the variants and their images are there.
-    private func grid(_ metrics: CardVariantMetrics) -> some View {
-        let preview = Array(variants.prefix(CardVariantMetrics.previewCount))
-        let hasImages = !isLoading && preview.allSatisfy { gridPresenter.loadedPreviewIDs.contains($0.id) }
-        return Button {
-            gridPresenter.isOpen = true
-        } label: {
-            ZStack(alignment: .topLeading) {
-                if !isLoading {
-                    CardVariantGrid(
-                        variants: preview,
-                        metrics: metrics,
-                        images: gridPresenter
-                    )
-                    .allowsHitTesting(false)
-                    // It's the open grid, just smaller, so that it can zoom between the two.
-                    .scaleEffect(metrics.previewScale, anchor: .topLeading)
-                    .frame(
-                        width: metrics.previewSize.width,
-                        height: metrics.previewSize.height,
-                        alignment: .topLeading
-                    )
-                    .opacity(gridPresenter.isPreviewReady ? 1 : 0)
-                }
-                if !gridPresenter.isPreviewReady {
-                    Shimmer()
-                        .clipShape(.rect(cornerRadius: 6))
-                        .transition(.opacity)
-                }
+    // MARK: - Grid
+
+    /// Says how many variants there are besides the ones in the grid, and opens all of them.
+    private func countButton(_ count: Int, frame: CGRect, onOpen: @escaping () -> Void) -> some View {
+        let label = GradedCardCase(isSelected: false)
+            .overlay {
+                Text(verbatim: "+\(count.formatted())")
+                    .font(.system(.footnote, design: .rounded, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .contentTransition(.numericText(value: Double(count)))
+                    .padding(.horizontal, 4)
             }
-            .frame(width: metrics.previewSize.width, height: metrics.previewSize.height)
-            .contentShape(.rect)
+            .frame(width: frame.width, height: frame.height)
+        return Button(action: onOpen) {
+            label
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(!gridPresenter.isPreviewReady)
-        .onChange(of: hasImages, initial: true) {
-            if hasImages {
-                gridPresenter.showPreview()
+        .matchedTransitionSource(id: CardVariantPresenter.formSourceID, in: namespace)
+        // The one that the form zooms out of stays hidden until that's gone, but it can already be seen while it slides down.
+        .background {
+            label
+                .accessibilityHidden(true)
+        }
+        .accessibilityLabel("All Variants")
+        .accessibilityValue("\(count) more")
+        .offset(x: frame.minX, y: frame.minY)
+    }
+
+    /// An empty case in every place until the variants are there. They shimmer as one, with a single light
+    /// that passes over all of them.
+    private func gridPlaceholder(_ metrics: CardVariantMetrics) -> some View {
+        Shimmer()
+            .mask {
+                Path { path in
+                    for index in 0..<CardVariantMetrics.placeCount {
+                        let frame = metrics.frame(at: index)
+                        path.addPath(GradedCardShape().path(in: frame))
+                    }
+                }
             }
-        }
-        .task(id: isLoading) {
-            guard !isLoading else { return }
-            // Some images can take long or never load. Those shimmer on their own from then on.
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled {
-                gridPresenter.showPreview()
-            }
-        }
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            gridPresenter.previewFrame = frame
-        }
-        .opacity(gridPresenter.isPreviewHidden ? 0 : 1)
-        .accessibilityElement()
-        .accessibilityLabel(gridPresenter.isPreviewReady ? "All Variants" : "Loading Variants")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            if gridPresenter.isPreviewReady {
-                gridPresenter.isOpen = true
-            }
-        }
+            .accessibilityElement()
+            .accessibilityLabel("Loading Variants")
     }
 }
 
-/// Opens a small grid of variants over the whole screen.
+/// What a `CardVariantsView` shares with its form and the screen that they're in.
 @Observable
-final class CardVariantGridPresenter {
-    fileprivate(set) var isOpen = false {
+final class CardVariantPresenter {
+    fileprivate static let formSourceID = "variants"
+
+    fileprivate var isFormOpen = false {
         didSet {
-            if isOpen {
-                isPreviewHidden = true
+            // It was closed while the cards were still on their way.
+            if !isFormOpen {
+                Task { await spread.finish() }
             }
         }
     }
-    /// Whether the small grid is there, instead of something that stands in for all of it.
-    fileprivate private(set) var isPreviewReady = false
-    /// The variants in the small grid whose images have loaded.
-    fileprivate(set) var loadedPreviewIDs: Set<UUID> = []
-    /// The small grid is hidden while the open one zooms, so they look like the same one.
-    fileprivate(set) var isPreviewHidden = false
-    /// Where the small grid is, in global coordinates. Not observed, because it's only needed when zooming.
-    @ObservationIgnored fileprivate(set) var previewFrame = CGRect.zero
-    /// The selected variant is hidden while another one slides into its place.
-    fileprivate(set) var isSelectionHidden = false
-    /// How many prices that one has. Makes the right amount of space for it before it arrives.
-    fileprivate(set) var slidingLineCount: Int?
-    /// Where the selected variant's case is, in global coordinates. Not observed either.
-    @ObservationIgnored fileprivate(set) var selectionFrame = CGRect.zero
-    /// The images of the variants in the small grid and of any that have been selected, by card ID. Keeps those from
-    /// starting out blank when they appear somewhere else. Not observed, because every view also loads its own.
-    @ObservationIgnored fileprivate(set) var images: [UUID: Image] = [:]
+    /// Takes the cards that are here to a grid of all variants in a sheet while that opens.
+    let spread = CardVariantSpread()
+    @ObservationIgnored fileprivate weak var windowScene: UIWindowScene?
+    /// Takes a variant from the form to the place of the selected one.
+    private let flight = CardFlight()
+    /// The variant that was last in that flight. Its place stays empty until it's there.
+    private var arrivingID: UUID?
+    /// The same variant, while the form leaves a gap for it.
+    fileprivate private(set) var hiddenFormID: UUID?
+    /// The variant that was tapped in the form if it can't fly. Gets selected once the form is gone, so that it can be seen.
+    @ObservationIgnored private var chosenID: UUID?
+    /// Where the selected variant's case is, in global coordinates. Not observed, because it's only needed for the flight.
+    @ObservationIgnored private var selectionFrame = CGRect.zero
+    /// The variants in the small grid's places, once the user has selected another one. Until then, it's the first ones.
+    private var gridIDs: [UUID] = []
+    /// The last two variants that took each other's place.
+    fileprivate private(set) var swappedIDs: Set<UUID> = []
+    /// The images of the variants that have been in the small grid or selected, by card ID. Keeps those from starting out blank
+    /// when they appear somewhere else. Not observed, because every view also loads its own.
+    @ObservationIgnored private(set) var images: [UUID: Image] = [:]
 
-    fileprivate func showPreview() {
-        guard !isPreviewReady else { return }
-        withAnimation(.easeOut(duration: 0.25)) {
-            isPreviewReady = true
+    /// The variants that the small grid shows, which never include the selected one. Leaves its last place empty if there are more
+    /// than fit.
+    fileprivate func gridVariants(from variants: [LargeCardItem], selectedID: UUID) -> [LargeCardItem] {
+        let others = variants.filter { $0.id != selectedID }
+        let placeCount = CardVariantMetrics.placeCount
+        let count = others.count > placeCount ? placeCount - 1 : others.count
+        guard !gridIDs.isEmpty else { return Array(others.prefix(count)) }
+        let kept = gridIDs.compactMap { id in others.first { $0.id == id } }
+        // Usually there's nothing to add, but the user can get another variant in the meantime.
+        return Array((kept + others.filter { !gridIDs.contains($0.id) }).prefix(count))
+    }
+
+    /// Selects another one of the `variants`. It trades places with the selected one, and nothing else moves. If it isn't in the
+    /// small grid, it comes from behind the last place, and the selected one goes there.
+    func swap(_ selection: Binding<UUID>, with variantID: UUID, in variants: [LargeCardItem], reduceMotion: Bool) {
+        let selectedID = selection.wrappedValue
+        guard variantID != selectedID else { return }
+        let newGridIDs = gridVariants(from: variants, selectedID: selectedID).map { $0.id == variantID ? selectedID : $0.id }
+        swappedIDs = [selectedID, variantID]
+        withAnimation(reduceMotion ? .smooth(duration: 0.35) : .spring(duration: 0.45, bounce: 0.15)) {
+            gridIDs = newGridIDs
+            selection.wrappedValue = variantID
         }
+    }
+
+    /// Loads the images of every variant that the small grid is going to show, so that they can all appear at once.
+    ///
+    /// Leaves out any that don't load, or take too long. Those shimmer in the grid until they're there.
+    func loadImages(from variants: [LargeCardItem], selectedID: UUID) async {
+        let urls = gridVariants(from: variants, selectedID: selectedID).compactMap { variant in
+            images[variant.id] == nil ? variant.url.map { (id: variant.id, url: $0) } : nil
+        }
+        await withTaskGroup(of: (id: UUID, image: UIImage?)?.self) { group in
+            for (id, url) in urls {
+                group.addTask { (id, await Self.image(at: url)) }
+            }
+            group.addTask {
+                try? await Task.sleep(for: Self.imageTimeout)
+                return nil
+            }
+            var remainingCount = urls.count
+            while remainingCount > 0, let result = await group.next(), let (id, image) = result {
+                remainingCount -= 1
+                if let image {
+                    images[id] = Image(uiImage: image)
+                }
+            }
+            group.cancelAll()
+        }
+    }
+
+    private nonisolated static let imageTimeout = Duration.seconds(10)
+
+    @concurrent
+    private nonisolated static func image(at url: URL) async -> UIImage? {
+        guard let (data, _) = try? await ScryfallClient.session.data(from: url) else { return nil }
+        // Otherwise it would only be decoded once it's on screen, which could make the animation stutter.
+        return await UIImage(data: data)?.byPreparingForDisplay()
+    }
+
+    fileprivate func didLoad(_ image: Image, of variantID: UUID) {
+        images[variantID] = image
+    }
+
+    /// Whether the variant is on its way to a sheet or from the form, so that its place has to be empty.
+    fileprivate func isAway(_ variantID: UUID) -> Bool {
+        spread.isHiddenAtStart(variantID) || (variantID == arrivingID && flight.isFlying)
+    }
+
+    /// Calls `open`, which has to open a sheet with a grid of all `variants`. The cards that are here move to their places in it.
+    ///
+    /// The ones that are further down in the sheet just stay, and so do all of them if the user prefers less motion.
+    /// `placeholder`, `width`, and `labelHeight` are the ones of the `CardVariantsView`.
+    func openGrid(
+        of variants: [LargeCardItem],
+        selection: LargeCardItem,
+        marksSelection: Bool,
+        placeholder: Image?,
+        width: CGFloat,
+        labelHeight: GradedCardLabelHeight,
+        flippedCards: FlippedCards?,
+        reduceMotion: Bool,
+        open: @escaping () -> Void
+    ) {
+        guard !reduceMotion, !selectionFrame.isEmpty, let windowScene else {
+            open()
+            return
+        }
+        let gridVariants = gridVariants(from: variants, selectedID: selection.id)
+        let metrics = CardVariantMetrics(
+            width: width,
+            gridVariants: gridVariants,
+            selectionLineCount: selection.details.prices.count,
+            labelHeight: labelHeight
+        )
+        // A few rows are enough. There's no room for more on screen.
+        let visibleIDs = Set(variants.prefix(CardVariantMetrics.placeCount).map(\.id))
+        let placedVariants = [(selection, CardVariantMetrics.Place.selection)]
+            + gridVariants.enumerated().map { ($1, .grid($0)) }
+        let cards = placedVariants.filter { visibleIDs.contains($0.0.id) }.map { variant, place in
+            var placement = metrics.placement(for: place)
+            placement.origin.x += selectionFrame.minX
+            placement.origin.y += selectionFrame.minY
+            return CardVariantSpread.Card(
+                item: metrics.labeled(variant, in: place),
+                image: images[variant.id] ?? (place == .selection ? placeholder : nil),
+                isSelected: place == .selection,
+                placement: placement
+            )
+        }
+        guard !cards.isEmpty else {
+            open()
+            return
+        }
+        spread.start(
+            cards,
+            marksSelection: marksSelection,
+            in: windowScene,
+            flippedCards: flippedCards,
+            open: open
+        )
+    }
+
+    fileprivate func selectionDidMove(to frame: CGRect) {
+        selectionFrame = frame
+        // How large it is depends on the variant, so it can still change while that's on its way.
+        flight.land(at: frame)
+    }
+
+    /// Closes the form, while the variant that was tapped there slides to the place of the selected one.
+    fileprivate func choose(_ card: ExpandedCard, reduceMotion: Bool, onSelect: @escaping (UUID) -> Void) {
+        let variantID = card.item.id
+        // It was tapped twice.
+        guard isFormOpen, !flight.isFlying else { return }
+        spread.end()
+        if let image = card.image {
+            images[variantID] = image
+        }
+        guard !reduceMotion, card.scene != nil, !card.frame.isEmpty, !selectionFrame.isEmpty else {
+            chosenID = variantID
+            isFormOpen = false
+            return
+        }
+
+        arrivingID = variantID
+        flight.start(card, from: .grid(label: card.item.details))
+        Task {
+            try? await Task.sleep(for: .seconds(CardFlight.gridHandoverDuration))
+            hiddenFormID = variantID
+            isFormOpen = false
+            flight.land(at: selectionFrame)
+            onSelect(variantID)
+        }
+    }
+
+    fileprivate func isHiddenInForm(_ variantID: UUID) -> Bool {
+        variantID == hiddenFormID || spread.isHiddenInSheet(variantID)
+    }
+
+    fileprivate func formCardDidMove(_ variant: LargeCardItem, to frame: CGRect) {
+        spread.move(variant.id, to: frame, labelLineCount: variant.details.labelLineCount)
+    }
+
+    fileprivate func didCloseForm(onSelect: (UUID) -> Void) {
+        hiddenFormID = nil
+        spread.end()
+        if let chosenID {
+            onSelect(chosenID)
+        }
+        chosenID = nil
     }
 }
 
 extension View {
-    /// Lets `presenter` open the grid of a `CardVariantsView` that has the same variants and width.
-    func cardVariantGrid(
-        _ presenter: CardVariantGridPresenter,
+    /// Lets `presenter` open the form of a `CardVariantsView` that has the same namespace. Calls `onSelect` with the variant
+    /// that the user taps there, which slides to its place while the form closes, and `onLoadMore` when it needs the variants that haven't loaded.
+    func cardVariantForm(
+        _ presenter: CardVariantPresenter,
+        cardName: String,
         variants: [LargeCardItem],
-        selection: Binding<UUID>,
-        width: CGFloat
+        hasMore: Bool,
+        didFailToLoadMore: Bool,
+        selectedID: UUID,
+        namespace: Namespace.ID,
+        reduceMotion: Bool,
+        onLoadMore: @escaping () -> Void,
+        onSelect: @escaping (UUID) -> Void
     ) -> some View {
         environment(presenter)
-            .fullScreenCover(isPresented: Binding { presenter.isOpen } set: { presenter.isOpen = $0 }) {
-                OpenCardVariantGrid(
-                    presenter: presenter,
+            .onWindowSceneChange { presenter.windowScene = $0 }
+            .sheet(isPresented: Binding { presenter.isFormOpen } set: { presenter.isFormOpen = $0 }) {
+                presenter.didCloseForm(onSelect: onSelect)
+            } content: {
+                CardVariantForm(
+                    cardName: cardName,
                     variants: variants,
-                    selection: selection,
-                    width: width
-                )
-                // The same limit as for the small grid.
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .presentationBackground(.clear)
-            }
-            // The grid animates itself.
-            .transaction(value: presenter.isOpen) { transaction in
-                transaction.disablesAnimations = true
-            }
-    }
-}
-
-/// Every variant in a grid that scrolls over the dimmed screen. Tapping one selects it, which slides it into the
-/// place of the selected one, and tapping anywhere else keeps the selection. Both close the grid.
-///
-/// It zooms out of the small grid when it appears, and back into it on close.
-private struct OpenCardVariantGrid: View {
-    /// The same for any number of variants, so that they always start in the same place.
-    private static let topPadding: CGFloat = 16
-
-    let presenter: CardVariantGridPresenter
-    let variants: [LargeCardItem]
-    @Binding var selection: UUID
-    let width: CGFloat
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
-    private var labelHeight = GradedCardLabelHeight()
-    @State private var isZoomed = false
-    /// The variants that aren't in the small grid stay hidden while it zooms.
-    @State private var showsEveryVariant = false
-    @State private var isScrolled = false
-    /// Whether the grid fades while it zooms back, because it no longer looks like the small one.
-    @State private var isFading = false
-    @State private var isClosing = false
-    /// The variant on its way to the place of the selected one.
-    @State private var slidingVariant: TappedVariant?
-    /// Where its case is, in global coordinates.
-    @State private var slidingFrame = CGRect.zero
-    /// The variant that left a gap in the grid.
-    @State private var hiddenID: UUID?
-
-    /// The sizes once `slidingVariant` is selected, if there is one.
-    private var metrics: CardVariantMetrics {
-        let selectedVariant = slidingVariant?.item ?? variants.first { $0.id == selection }
-        return CardVariantMetrics(
-            width: width,
-            variants: variants,
-            selectionLineCount: selectedVariant?.details.prices.count ?? 1,
-            labelHeight: labelHeight
-        )
-    }
-
-    var body: some View {
-        let metrics = metrics
-        GeometryReader { geometry in
-            let frame = geometry.frame(in: .global)
-            let origin = CGPoint(x: (frame.width - width) / 2, y: Self.topPadding)
-            let scale = isZoomed || reduceMotion ? 1 : metrics.previewScale
-
-            ScrollView {
-                CardVariantGrid(
-                    variants: variants,
-                    metrics: metrics,
-                    images: presenter,
-                    selectedID: selection,
-                    hiddenID: hiddenID,
-                    hidesRest: !showsEveryVariant,
-                    onSelect: select
-                )
-                .frame(maxWidth: .infinity)
-                .padding(.top, Self.topPadding)
-                .padding(.bottom, 16)
-            }
-            .scrollClipDisabled()
-            .scrollIndicators(showsEveryVariant ? .automatic : .hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 1
-            } action: { _, isScrolled in
-                self.isScrolled = isScrolled
-            }
-            .contentShape(.rect)
-            .onTapGesture(perform: close)
-            .scaleEffect(scale, anchor: .topLeading)
-            .offset(
-                isZoomed || reduceMotion ? .zero : CGSize(
-                    // Its left edge can still move while a variant slides into the place next to it.
-                    width: presenter.previewFrame.maxX - metrics.previewSize.width - frame.minX - origin.x * scale,
-                    height: presenter.previewFrame.minY - frame.minY - origin.y * scale
-                )
-            )
-            .opacity(isZoomed || !(isFading || reduceMotion) ? 1 : 0)
-
-            if let slidingVariant {
-                slidingCase(slidingVariant)
-                    .modifier(SlidingFrame(frame: slidingFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)))
-            }
-        }
-        .background {
-            LargeCardBackdrop()
-                .opacity(isZoomed ? 1 : 0)
-                .onTapGesture(perform: close)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape, close)
-        .onAppear {
-            withAnimation(.spring(duration: 0.4, bounce: 0.1)) {
-                isZoomed = true
-            } completion: {
-                guard !isClosing else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    showsEveryVariant = true
+                    hasMore: hasMore,
+                    didFailToLoadMore: didFailToLoadMore,
+                    selectedID: selectedID,
+                    images: presenter.images,
+                    onLoadMore: onLoadMore,
+                    isHidden: presenter.isHiddenInForm,
+                    onMove: presenter.formCardDidMove
+                ) { card in
+                    presenter.choose(card, reduceMotion: reduceMotion, onSelect: onSelect)
                 }
+                .navigationTransition(.zoom(sourceID: CardVariantPresenter.formSourceID, in: namespace))
             }
-        }
-    }
-
-    /// A copy of the variant that grows to the size of the selected one on its way there.
-    private func slidingCase(_ variant: TappedVariant) -> some View {
-        GradedCard(details: variant.item.details) {
-            let isFlipped = flippedCards?.contains(variant.item.back) ?? false
-            if let image = isFlipped ? flippedCards?.image(of: variant.item.back) : variant.image {
-                // An image that loads on the way wouldn't grow along with the case.
-                image.resizable()
-                    .aspectRatio(CardShape.aspectRatio, contentMode: .fit)
-                    .clipShape(CardShape())
-            } else {
-                CardImageView(
-                    name: variant.item.name,
-                    url: isFlipped ? variant.item.back?.url : variant.item.url,
-                    isInSlot: true
-                )
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .transition(.identity)
-        // It has to be in the grid's place first, or there's nothing to animate from.
-        .onAppear {
-            slide(variant)
-        }
-    }
-
-    private func select(_ variant: TappedVariant) {
-        guard !isClosing, slidingVariant == nil else { return }
-        if reduceMotion {
-            withAnimation(.smooth(duration: 0.35)) {
-                selection = variant.item.id
-            }
-            close()
-        } else if variant.item.id == selection {
-            close()
-        } else {
-            slidingFrame = variant.frame
-            slidingVariant = variant
-            hiddenID = variant.item.id
-        }
-    }
-
-    private func slide(_ variant: TappedVariant) {
-        withAnimation(.easeOut(duration: 0.2)) {
-            presenter.isSelectionHidden = true
-        }
-        let lineCount = variant.item.details.prices.count
-        // The place isn't always as large as it was for the last one.
-        let destination = CGRect(origin: presenter.selectionFrame.origin, size: metrics.selectionSize)
-        withAnimation(.spring(duration: 0.45, bounce: 0.15)) {
-            slidingFrame = destination
-            slidingVariant?.item.details.labelLineCount = lineCount
-            presenter.slidingLineCount = lineCount
-        } completion: {
-            selection = variant.item.id
-            presenter.slidingLineCount = nil
-            presenter.isSelectionHidden = false
-            presenter.isPreviewHidden = false
-            presenter.isOpen = false
-        }
-        close()
-    }
-
-    /// If a variant is sliding, the grid stays open until that's done.
-    private func close() {
-        guard !isClosing else { return }
-        isClosing = true
-        isFading = isScrolled
-        if !isScrolled {
-            withAnimation(.easeOut(duration: 0.1)) {
-                showsEveryVariant = false
-            }
-        }
-        withAnimation(.smooth(duration: 0.35)) {
-            isZoomed = false
-            hiddenID = nil
-            if isFading {
-                presenter.isPreviewHidden = false
-            }
-        } completion: {
-            guard slidingVariant == nil else { return }
-            presenter.isPreviewHidden = false
-            presenter.isOpen = false
-        }
     }
 }
 
-/// Puts a case in a frame that can animate. Lays it out again at every step, because the label's text would move
-/// to its final place right away otherwise.
-private struct SlidingFrame: ViewModifier, Animatable {
-    var frame: CGRect
+/// Puts a card in a place that can animate. Lays it out again at every step, because the label's text would move to its final
+/// place right away otherwise.
+struct CardPlacement: ViewModifier, Animatable {
+    struct Placement {
+        var origin: CGPoint
+        /// Before it's scaled.
+        var width: CGFloat
+        var scale: CGFloat
+    }
 
-    nonisolated var animatableData: CGRect.AnimatableData {
-        get { frame.animatableData }
-        set { frame.animatableData = newValue }
+    var placement: Placement
+
+    init(_ placement: Placement) {
+        self.placement = placement
+    }
+
+    nonisolated var animatableData: AnimatablePair<CGPoint.AnimatableData, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(placement.origin.animatableData, AnimatablePair(placement.width, placement.scale))
+        }
+        set {
+            placement.origin.animatableData = newValue.first
+            placement.width = newValue.second.first
+            placement.scale = newValue.second.second
+        }
     }
 
     func body(content: Content) -> some View {
         content
-            .frame(width: frame.width)
-            .position(x: frame.midX, y: frame.midY)
+            .frame(width: max(0, placement.width))
+            .fixedSize(horizontal: false, vertical: true)
+            .scaleEffect(placement.scale, anchor: .topLeading)
+            .offset(x: placement.origin.x, y: placement.origin.y)
     }
 }
 
-/// A variant that was tapped in the grid.
-private struct TappedVariant {
-    var item: LargeCardItem
-    /// Its image, if it has loaded.
-    let image: Image?
-    /// Where its case is, in global coordinates.
+/// Slides the selected card out from behind the grid's last place, or back there.
+private struct BehindCount: Transition {
+    /// Whether it slides, or only fades. Not two transitions, because a view keeps the one that it appeared with.
+    let isSliding: Bool
+    let selectionWidth: CGFloat
+    /// Where the last place is.
     let frame: CGRect
-}
 
-/// Variants in rows at their full size. The ones in the same row are equally tall.
-private struct CardVariantGrid: View {
-    let variants: [LargeCardItem]
-    let metrics: CardVariantMetrics
-    let images: CardVariantGridPresenter
-    var selectedID: UUID?
-    /// The variant to leave a gap for.
-    var hiddenID: UUID?
-    /// Whether the variants that don't fit in the small grid are invisible.
-    var hidesRest = false
-    var onSelect: (TappedVariant) -> Void = { _ in }
-
-    var body: some View {
-        let lineCounts = CardVariantMetrics.lineCounts(of: variants)
-        LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.fixed(metrics.caseWidth), spacing: CardVariantMetrics.spacing),
-                count: CardVariantMetrics.columnCount
-            ),
-            spacing: CardVariantMetrics.spacing
-        ) {
-            ForEach(Array(variants.enumerated()), id: \.element.id) { index, variant in
-                CardVariantButton(
-                    variant: variant,
-                    labelLineCount: lineCounts[index / CardVariantMetrics.columnCount],
-                    images: images,
-                    keepsImage: index < CardVariantMetrics.previewCount,
-                    onSelect: onSelect
-                )
-                .accessibilityAddTraits(variant.id == selectedID ? .isSelected : [])
-                .opacity(
-                    variant.id == hiddenID || (hidesRest && index >= CardVariantMetrics.previewCount) ? 0 : 1
-                )
-            }
-        }
-        .frame(width: metrics.width)
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        // A little smaller than the last place, so that it can't stick out.
+        let isBehind = isSliding && !phase.isIdentity
+        content
+            .scaleEffect(isBehind ? 0.9 * frame.width / max(selectionWidth, 1) : 1, anchor: .topLeading)
+            .offset(
+                x: isBehind ? frame.minX + 0.05 * frame.width : 0,
+                y: isBehind ? frame.minY + 0.05 * frame.height : 0
+            )
+            .opacity(isSliding || phase.isIdentity ? 1 : 0)
     }
 }
 
-/// A variant in a grid.
-private struct CardVariantButton: View {
+/// A variant in its case, in the small grid, next to it, or in the form.
+struct CardVariantCase: View {
     let variant: LargeCardItem
-    let labelLineCount: Int
-    let images: CardVariantGridPresenter
-    /// Whether to share the image as soon as it loads, instead of when the variant is selected. Basic lands have too
-    /// many variants to keep every image.
-    let keepsImage: Bool
-    let onSelect: (TappedVariant) -> Void
-
-    /// Keeps the frame without updating the view whenever the grid scrolls.
-    private final class FrameStorage {
-        var frame = CGRect.zero
-    }
-
-    @State private var image: Image?
-    @State private var storage = FrameStorage()
-
-    var body: some View {
-        var variant = variant
-        variant.details.labelLineCount = labelLineCount
-        return Button { [variant] in
-            if let image {
-                images.images[variant.id] = image
-            }
-            let image = image ?? images.images[variant.id]
-            onSelect(TappedVariant(item: variant, image: image, frame: storage.frame))
-        } label: {
-            CardVariantCase(variant: variant, placeholder: images.images[variant.id]) { newImage in
-                image = newImage
-                if keepsImage {
-                    images.images[variant.id] = newImage
-                    images.loadedPreviewIDs.insert(variant.id)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            storage.frame = frame
-        }
-    }
-}
-
-private struct CardVariantCase: View {
-    let variant: LargeCardItem
+    /// Whether there's a checkmark on it.
+    var isSelected = false
     /// Shown until the variant's image loads.
     let placeholder: Image?
     let onLoad: (Image) -> Void
 
     var body: some View {
-        GradedCard(details: variant.details) {
+        GradedCard(details: variant.details, isSelected: isSelected ? true : nil) {
             CardSidesView(
                 name: variant.name,
                 url: variant.url,
@@ -515,84 +562,125 @@ private struct CardVariantCase: View {
     }
 }
 
-/// The sizes of a `CardVariantsView` and its open grid.
+/// The sizes of a `CardVariantsView`.
 private struct CardVariantMetrics {
-    static let columnCount = 3
-    /// As many as there are columns, because then the small grid has almost the same proportions as a single case.
-    static let previewCount = columnCount * columnCount
-    static let spacing = CardGrid.spacing
-    /// The space between the selected variant and the small grid.
-    static let halfSpacing: CGFloat = 12
+    /// Where a card is.
+    enum Place: Hashable {
+        case selection
+        case grid(Int)
+    }
 
-    /// The width of the open grid, and of the selected variant and the small grid together.
+    static let columnCount = 3
+    /// As many rows as there are columns, because then the small grid has almost the same proportions as a single case.
+    static let placeCount = columnCount * columnCount
+    private static let spacing = CardGrid.spacing
+    /// The space between the selected variant and the small grid.
+    private static let halfSpacing: CGFloat = 12
+
+    /// The width of the selected variant and the small grid together.
     let width: CGFloat
     /// The height of the selected variant's label.
     private let selectionLabelHeight: CGFloat
-    /// The height of the labels in each row of the small grid.
-    private let previewLabelHeights: [CGFloat]
+    /// How many prices the labels in each row of the small grid have room for.
+    private let lineCounts: [Int]
+    /// The heights of the rows before they're scaled.
+    private let rowHeights: [CGFloat]
+    /// The width of a case in the small grid before it's scaled. The same as in a grid that's as wide as everything here.
+    let caseWidth: CGFloat
 
     init(
         width: CGFloat,
-        variants: [LargeCardItem],
+        gridVariants: [LargeCardItem],
         selectionLineCount: Int,
         labelHeight: GradedCardLabelHeight
     ) {
         self.width = width
         selectionLabelHeight = labelHeight(lineCount: selectionLineCount)
-        let lineCounts = Self.lineCounts(of: variants.prefix(Self.previewCount))
-        previewLabelHeights = (0..<Self.previewCount / Self.columnCount).map { row in
-            // The rest are often like the last one, so not much moves once they load.
-            labelHeight(lineCount: row < lineCounts.count ? lineCounts[row] : lineCounts.last ?? 1)
+        let knownLineCounts = gridVariants.labelLineCounts(columnCount: Self.columnCount)
+        // The rest are often like the last one, so not much moves once they load.
+        lineCounts = (0..<Self.placeCount / Self.columnCount).map { row in
+            row < knownLineCounts.count ? knownLineCounts[row] : knownLineCounts.last ?? selectionLineCount
         }
+        let caseWidth = (width - Self.spacing * CGFloat(Self.columnCount - 1)) / CGFloat(Self.columnCount)
+        self.caseWidth = caseWidth
+        rowHeights = lineCounts.map { Self.caseHeight(forWidth: caseWidth, labelHeight: labelHeight(lineCount: $0)) }
     }
 
-    /// How many prices the labels in each row need room for.
-    static func lineCounts(of variants: some Collection<LargeCardItem>) -> [Int] {
-        let lineCounts = variants.map(\.details.prices.count)
-        return stride(from: 0, to: lineCounts.count, by: columnCount).map { start in
-            lineCounts[start..<min(start + columnCount, lineCounts.count)].max() ?? 1
-        }
-    }
+    func lineCount(at index: Int) -> Int { lineCounts[index / Self.columnCount] }
 
-    /// The width of a case in the open grid.
-    var caseWidth: CGFloat {
-        (width - Self.spacing * CGFloat(Self.columnCount - 1)) / CGFloat(Self.columnCount)
-    }
-
-    /// The height of the small grid's rows in the open one.
-    private var openPreviewHeight: CGFloat {
-        let caseHeights = previewLabelHeights.map { caseHeight(forWidth: caseWidth, labelHeight: $0) }
-        return caseHeights.reduce(0, +) + CGFloat(caseHeights.count - 1) * Self.spacing
+    /// The height of the small grid before it's scaled.
+    private var fullGridHeight: CGFloat {
+        rowHeights.reduce(0, +) + CGFloat(rowHeights.count - 1) * Self.spacing
     }
 
     /// Makes the selected variant exactly as tall as the small grid, which takes up the rest of the width.
-    var selectionWidth: CGFloat {
-        // A case's height grows with its width at a steady rate, and the small grid's width with its height.
-        let emptyCaseHeight = caseHeight(forWidth: 0, labelHeight: selectionLabelHeight)
-        let gridProportion = width / openPreviewHeight
-        return (width - Self.halfSpacing - gridProportion * emptyCaseHeight)
-            / (1 + gridProportion / CardShape.aspectRatio)
-    }
-
     var selectionSize: CGSize {
-        CGSize(
+        // A case's height grows with its width at a steady rate, and the small grid's width with its height.
+        let emptyCaseHeight = Self.caseHeight(forWidth: 0, labelHeight: selectionLabelHeight)
+        let gridProportion = width / fullGridHeight
+        let selectionWidth = (width - Self.halfSpacing - gridProportion * emptyCaseHeight)
+            / (1 + gridProportion / CardShape.aspectRatio)
+        return CGSize(
             width: selectionWidth,
-            height: caseHeight(forWidth: selectionWidth, labelHeight: selectionLabelHeight)
+            height: Self.caseHeight(forWidth: selectionWidth, labelHeight: selectionLabelHeight)
         )
     }
 
-    var previewSize: CGSize {
-        CGSize(width: width * previewScale, height: selectionSize.height)
+    var gridSize: CGSize {
+        CGSize(width: width * gridScale, height: selectionSize.height)
     }
 
-    /// How large the small grid is compared to the open one.
-    var previewScale: CGFloat {
-        selectionSize.height / openPreviewHeight
+    var gridMinX: CGFloat { width - gridSize.width }
+
+    /// How large the small grid is compared to one that's as wide as everything here.
+    var gridScale: CGFloat { selectionSize.height / fullGridHeight }
+
+    /// Where a place in the small grid is.
+    func frame(at index: Int) -> CGRect {
+        let scale = gridScale
+        let (row, column) = index.quotientAndRemainder(dividingBy: Self.columnCount)
+        let y = rowHeights.prefix(row).reduce(0) { $0 + $1 + Self.spacing }
+        return CGRect(
+            x: gridMinX + CGFloat(column) * (caseWidth + Self.spacing) * scale,
+            y: y * scale,
+            width: caseWidth * scale,
+            height: rowHeights[row] * scale
+        )
     }
 
-    /// Not `GradedCardMetrics.caseHeight`, because `selectionWidth` needs this to be linear, even if there's no room for a card.
-    private func caseHeight(forWidth width: CGFloat, labelHeight: CGFloat) -> CGFloat {
+    /// The variant with room in its label for as many prices as the ones next to it have.
+    func labeled(_ variant: LargeCardItem, in place: Place) -> LargeCardItem {
+        var variant = variant
+        variant.details.labelLineCount = switch place {
+        case .selection: variant.details.prices.count
+        case .grid(let index): lineCount(at: index)
+        }
+        return variant
+    }
+
+    /// Relative to the selected variant.
+    func placement(for place: Place) -> CardPlacement.Placement {
+        switch place {
+        case .selection:
+            CardPlacement.Placement(origin: .zero, width: selectionSize.width, scale: 1)
+        case .grid(let index):
+            // Like in a full-size grid, just smaller.
+            CardPlacement.Placement(origin: frame(at: index).origin, width: caseWidth, scale: gridScale)
+        }
+    }
+
+    /// Not `GradedCardMetrics.caseHeight`, because `selectionSize` needs this to be linear, even if there's no room for a card.
+    private static func caseHeight(forWidth width: CGFloat, labelHeight: CGFloat) -> CGFloat {
         let padding = GradedCardMetrics.padding
         return (width - 2 * padding) / CardShape.aspectRatio + labelHeight + 3 * padding
+    }
+}
+
+extension [LargeCardItem] {
+    /// How many prices the labels in each row of a grid need room for, so that the cards line up.
+    func labelLineCounts(columnCount: Int) -> [Int] {
+        stride(from: 0, to: count, by: columnCount).map { start in
+            self[start..<Swift.min(start + columnCount, count)].map(\.details.prices.count).max() ?? 1
+        }
     }
 }

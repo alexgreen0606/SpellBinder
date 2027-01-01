@@ -12,6 +12,10 @@ struct SearchView: View {
     @State private var search = CardSearch()
     @State private var setSearch = SetSearch()
     @State private var cardPresenter = CardPresenter()
+    @State private var filters = CardFilters()
+    @AppStorage("cardSorting.search") private var sorting = CardSorting.mostPopular
+    @AppStorage("cardGrouping.search") private var grouping = CardGrouping.ungrouped
+    @State private var isFiltering = false
     @State private var isScanning = false
     @FocusState private var isSearchFocused: Bool
     @Namespace private var cameraNamespace
@@ -19,7 +23,10 @@ struct SearchView: View {
     private var query: CardSearch.Query {
         CardSearch.Query(
             text: searchText,
-            colors: Self.isColorFilterEnabled ? selectedColors : nil
+            colors: Self.isColorFilterEnabled ? selectedColors : nil,
+            filters: filters,
+            sorting: sorting,
+            includesAllByDefault: true
         )
     }
 
@@ -46,13 +53,24 @@ struct SearchView: View {
                         }
                     }
                     if category == .cards {
+                        CollectionViewMenuItem(
+                            placement: .topBarLeading,
+                            sorting: $sorting,
+                            grouping: $grouping,
+                            filterCount: filters.activeCount
+                        ) {
+                            present($isFiltering)
+                        }
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Scan Cards", systemImage: "camera", action: openCamera)
+                            Button("Scan Cards", systemImage: "camera") {
+                                present($isScanning)
+                            }
                         }
                         .matchedTransitionSource(id: "camera", in: cameraNamespace)
                     }
                 }
         }
+        .cardFilterSheet(isPresented: $isFiltering, filters: $filters)
         .fullScreenCover(isPresented: $isScanning) {
             CardScannerView()
                 .navigationTransition(.zoom(sourceID: "camera", in: cameraNamespace))
@@ -60,17 +78,18 @@ struct SearchView: View {
         .cardDetails(cardPresenter)
     }
 
-    private func openCamera() {
+    /// Closes the keyboard first if it's open.
+    private func present(_ isPresented: Binding<Bool>) {
         guard isSearchFocused else {
-            isScanning = true
+            isPresented.wrappedValue = true
             return
         }
         isSearchFocused = false
         Task {
             // The search field has to start moving down first. Otherwise it would still be in the middle of the screen when
-            // the camera closes, and only move then.
+            // the camera or the filters close, and only move then.
             try? await Task.sleep(for: .milliseconds(100))
-            isScanning = true
+            isPresented.wrappedValue = true
         }
     }
 
@@ -92,7 +111,8 @@ struct SearchView: View {
         case .cards:
             CardSearchResults(
                 search: search,
-                query: query
+                query: query,
+                grouping: grouping
             ) { tappedCard in
                 isSearchFocused = false
                 cardPresenter.openDetails(

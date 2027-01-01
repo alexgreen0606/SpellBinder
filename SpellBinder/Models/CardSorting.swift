@@ -1,7 +1,7 @@
 import Foundation
 
 /// The order that the cards in one place are shown in. Each place has its own.
-nonisolated struct CardSorting: Equatable, Sendable {
+nonisolated struct CardSorting: Hashable, Sendable {
     /// The raw values are stored, so they can't change.
     enum Direction: String, CaseIterable, Sendable {
         case ascending, descending
@@ -21,38 +21,58 @@ nonisolated struct CardSorting: Equatable, Sendable {
         }
     }
 
-    /// What to sort by.
+    /// What to sort by. The same as what Scryfall can sort a search by, so that it's the same everywhere in the app.
     ///
     /// The raw values are stored, so they can't change.
     enum Criterion: String, CaseIterable, Sendable {
-        case dateAdded, name, number, set, releaseDate, color, manaValue, rarity, value, quantity
+        case name, releaseDate, set, rarity, color
+        case usd = "value"
+        case eur, tix, manaValue, power, toughness, artist, edhrecRank, pennyRank, review
 
         var name: LocalizedStringResource {
             switch self {
-            case .dateAdded: "Date Added"
             case .name: "Name"
-            case .number: "Number"
-            case .set: "Set"
             case .releaseDate: "Release Date"
-            case .color: "Color"
-            case .manaValue: "Mana Value"
+            case .set: "Set & Number"
             case .rarity: "Rarity"
-            case .value: "Value"
-            case .quantity: "Quantity"
+            case .color: "Color"
+            case .usd: "Price in USD"
+            case .eur: "Price in EUR"
+            case .tix: "Price in TIX"
+            case .manaValue: "Mana Value"
+            case .power: "Power"
+            case .toughness: "Toughness"
+            case .artist: "Artist"
+            case .edhrecRank: "EDHREC Rank"
+            case .pennyRank: "Penny Dreadful Rank"
+            case .review: "Set Review"
+            }
+        }
+
+        /// The direction that has the most interesting cards first, like the newest or the most expensive ones.
+        var usualDirection: Direction {
+            switch self {
+            case .releaseDate, .rarity, .usd, .eur, .tix, .power, .toughness: .descending
+            case .name, .set, .color, .manaValue, .artist, .edhrecRank, .pennyRank, .review: .ascending
             }
         }
     }
 
-    var criterion = Criterion.dateAdded
-    var direction = Direction.descending
+    /// What searches start with.
+    static let mostPopular = CardSorting(criterion: .edhrecRank)
+
+    var criterion = Criterion.name
+    var direction = Direction.ascending
 }
 
 /// Lets the user's choice be stored.
 nonisolated extension CardSorting: RawRepresentable {
     init?(rawValue: String) {
         let parts = rawValue.split(separator: " ").map(String.init)
+        // Older versions of the app could sort by just the number.
+        let criterionName = parts.first == "number" ? Criterion.set.rawValue : parts.first
         guard parts.count == 2,
-              let criterion = Criterion(rawValue: parts[0]),
+              let criterion = criterionName.flatMap(Criterion.init(rawValue:)),
               let direction = Direction(rawValue: parts[1])
         else { return nil }
         self.init(criterion: criterion, direction: direction)
@@ -76,31 +96,31 @@ extension CardSorting {
         let order = direction.sortOrder
         let descriptors: [SortDescriptor<CollectionCard>] = switch criterion {
         case .name: [SortDescriptor(\.printedName, order: order)]
-        case .number: [SortDescriptor(\.collectorNumber, order: order)]
-        // Like in a binder, a set always starts with its first card.
-        case .set: [SortDescriptor(\.setName, order: order), SortDescriptor(\.collectorNumber)]
+        case .set: [SortDescriptor(\.setName, order: order), SortDescriptor(\.collectorNumber, order: order)]
         case .releaseDate: [SortDescriptor(\.releaseDate, order: order)]
         case .manaValue: [SortDescriptor(\.manaValue, order: order)]
-        case .dateAdded: [SortDescriptor(\.dateAdded, order: order)]
-        case .color, .rarity, .value, .quantity: []
+        case .rarity, .color, .usd, .eur, .tix, .power, .toughness, .artist, .edhrecRank, .pennyRank, .review: []
         }
         return descriptors + Self.defaultDescriptors
     }
 
-    /// Finishes sorting cards that were loaded with `descriptors`. Puts copies of the same card together,
-    /// unless they're sorted by when they were added.
+    /// Finishes sorting cards that were loaded with `descriptors`, and puts copies of the same card together.
     @MainActor
     func stacks(of cards: [CollectionCard], prices: CardPrices) -> [CollectionCardStack] {
-        guard criterion != .dateAdded else {
-            return cards.map { CollectionCardStack($0) }
-        }
         let stacks = CollectionCardStack.stacks(of: cards)
         return switch criterion {
-        case .color: sort(stacks) { $0.card.colorRank }
         case .rarity: sort(stacks) { $0.card.rarityRank }
-        case .value: sort(stacks) { prices.price(of: $0.card) }
-        case .quantity: sort(stacks) { $0.quantity }
-        case .dateAdded, .name, .number, .set, .releaseDate, .manaValue: stacks
+        case .color: sort(stacks) { $0.card.colorRank }
+        case .usd: sort(stacks) { prices.price(of: $0.card) }
+        case .eur: sort(stacks) { prices.euroPrice(of: $0.card) }
+        case .tix: sort(stacks) { prices.ticketPrice(of: $0.card) }
+        case .power: sort(stacks) { $0.card.power }
+        case .toughness: sort(stacks) { $0.card.toughness }
+        case .artist: sort(stacks) { $0.card.artistSortName }
+        case .edhrecRank: sort(stacks) { prices.edhrecRank(of: $0.card) }
+        case .pennyRank: sort(stacks) { prices.pennyRank(of: $0.card) }
+        case .review: sort(stacks) { $0.card.reviewRank }
+        case .name, .set, .releaseDate, .manaValue: stacks
         }
     }
 
@@ -129,13 +149,28 @@ private extension CollectionCard {
         rarityName.flatMap(CardRarity.init(rawValue:)).flatMap(CardRarity.allCases.firstIndex)
     }
 
+    /// Higher than the rank of any colors.
+    private static let colorlessRank = 1000
+
     /// White, blue, black, red, green, then cards with several colors, then colorless ones.
     var colorRank: Int? {
         guard let colorCodes else { return nil }
-        guard !colorCodes.isEmpty else { return .max }
+        guard !colorCodes.isEmpty else { return Self.colorlessRank }
         // Counts the colors first. Cards with as many colors go by the first one that's different.
         return "WUBRG".reduce(colorCodes.count) { rank, code in
             rank * 2 + (colorCodes.contains(code) ? 0 : 1)
         }
+    }
+
+    /// By color, then mana value. The order that people talk about the cards of a new set in.
+    var reviewRank: Double? {
+        // Higher than any mana value.
+        colorRank.map { Double($0) * 10_000_000 + (manaValue ?? 0) }
+    }
+
+    /// Doesn't depend on capital letters or accents.
+    var artistSortName: String? {
+        guard let artist, !artist.isEmpty else { return nil }
+        return artist.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }

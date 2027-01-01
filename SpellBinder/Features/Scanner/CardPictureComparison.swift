@@ -9,6 +9,10 @@ nonisolated enum CardPictureComparison {
     private static let height = 34
     /// How alike two pictures have to be for the same card.
     private static let sameCardSimilarity = 0.8
+    /// How alike their art has to be too. Many cards have the same frame, so the pictures alone can be alike by accident.
+    private static let sameArtSimilarity = 0.6
+    /// Where the art is on most cards, from 0 to 1.
+    private static let artFrame = CGRect(x: 0.08, y: 0.12, width: 0.84, height: 0.42)
 
     /// The printing that looks the most like the picture. `nil` if no images load.
     static func closest(
@@ -32,8 +36,16 @@ nonisolated enum CardPictureComparison {
 
     /// Whether two pictures show the same card, even if one is upside down.
     static func isSameCard(_ first: CGImage, _ second: CGImage) -> Bool {
-        similarity(of: first, to: second) > sameCardSimilarity
-            || similarity(of: first, to: second.turnedAround()) > sameCardSimilarity
+        [second, second.turnedAround()].contains { second in
+            similarity(of: first, to: second) > sameCardSimilarity
+                && similarity(of: art(of: first), to: art(of: second)) > sameArtSimilarity
+        }
+    }
+
+    private static func art(of card: CGImage) -> CGImage {
+        let size = CGSize(width: card.width, height: card.height)
+        let frame = artFrame.applying(CGAffineTransform(scaleX: size.width, y: size.height))
+        return card.cropping(to: frame) ?? card
     }
 
     /// How alike two pictures of upright cards are. 1 if they're the same, and around 0 if they have nothing in common.

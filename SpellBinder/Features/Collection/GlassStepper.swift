@@ -7,12 +7,16 @@ struct GlassStepper: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
 
+    /// How often the user changed the number. The number itself can also change in other ways, like when a form loads.
+    @State private var changeCount = 0
+
     var body: some View {
         HStack(spacing: 8) {
             button("Decrease \(title)", systemImage: "minus", step: -1)
             button("Increase \(title)", systemImage: "plus", step: 1)
         }
         .buttonRepeatBehavior(.enabled)
+        .sensoryFeedback(.selection, trigger: changeCount)
     }
 
     private func button(
@@ -25,6 +29,7 @@ struct GlassStepper: View {
             let newValue = value + step
             if range.contains(newValue) {
                 value = newValue
+                changeCount += 1
             }
         } label: {
             Label(label, systemImage: systemImage)

@@ -1,18 +1,34 @@
 import Foundation
 import Observation
 
-/// Finds cards by name as the user types.
+/// Finds cards by name as the user types, and by filters.
 @Observable
 final class CardSearch {
     struct Query: Hashable {
         let name: String
         /// The colors to include, or `nil` for every card.
         let colors: Set<ManaColor>?
+        let filters: CardFilters
+        let sorting: CardSorting
+        /// Whether to look for every card while there's nothing else to look for.
+        let includesAllByDefault: Bool
 
-        init(text: String, colors: Set<ManaColor>? = nil) {
+        init(
+            text: String,
+            colors: Set<ManaColor>? = nil,
+            filters: CardFilters = CardFilters(),
+            sorting: CardSorting = .mostPopular,
+            includesAllByDefault: Bool = false
+        ) {
             name = text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.colors = colors
+            self.filters = filters
+            self.sorting = sorting
+            self.includesAllByDefault = includesAllByDefault
         }
+
+        /// Whether it doesn't look for anything yet.
+        var isEmpty: Bool { name.isEmpty && filters.terms.isEmpty && !includesAllByDefault }
     }
 
     struct Results {
@@ -42,10 +58,10 @@ final class CardSearch {
         initialQuery = nil
     }
 
-    /// Starts with a card as the only result. A search for its name then shows it first, in place of
-    /// its other printings.
-    init(startingWith card: ScryfallClient.CardResult) {
-        let query = Query(text: card.printedName)
+    /// Starts with a card as the only result. A search for `name`, which has to be one of its names, then shows it first, in place
+    /// of its other printings.
+    init(startingWith card: ScryfallClient.CardResult, named name: String) {
+        let query = Query(text: name)
         initialCard = card
         initialQuery = query
         phase = .loaded(
@@ -57,18 +73,19 @@ final class CardSearch {
         )
     }
 
-    /// Waits for a pause in typing or filter changes, unless this is the first search. Cancel the previous
-    /// call before each new one.
+    /// Waits for a pause in typing or color changes, unless this is the first search. Other filters only change once the user
+    /// is done with all of them. Cancel the previous call before each new one.
     func searchAfterPause(for query: Query) async {
-        let isFirstSearch = self.query == nil
+        let lastQuery = self.query
+        let needsPause = lastQuery.map { $0.name != query.name || $0.colors != query.colors } ?? false
         self.query = query
-        guard !query.name.isEmpty else {
+        guard !query.isEmpty else {
             phase = .idle
             return
         }
         // The results may reappear without the search having changed.
         if case .loaded(let results) = phase, results.query == query, !results.isPreview { return }
-        if !isFirstSearch {
+        if needsPause {
             do {
                 try await Task.sleep(for: .milliseconds(500))
             } catch {
@@ -88,7 +105,12 @@ final class CardSearch {
 
         let newPhase: Phase
         do {
-            let page = try await ScryfallClient.searchCards(named: query.name, colors: query.colors)
+            let page = try await ScryfallClient.searchCards(
+                named: query.name,
+                colors: query.colors,
+                filters: query.filters,
+                sorting: query.sorting
+            )
             newPhase = .loaded(Results(query: query, firstPage: withInitialCard(page, for: query)))
         } catch {
             newPhase = .failed

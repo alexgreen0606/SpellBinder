@@ -33,6 +33,8 @@ struct ScannedCardsView: View {
     @State private var movedSection: MovedSection?
     /// The place of the section that the form was last opened for.
     @State private var openedDestination: CardPlace?
+    /// How often the user moved a section to another place.
+    @State private var moveCount = 0
     @Namespace private var chipNamespace
     @State private var openCard: OpenCard?
     @State private var cardPresenter = CardPresenter(allowsAdding: false)
@@ -67,6 +69,7 @@ struct ScannedCardsView: View {
             .padding(.bottom)
         }
         .cardDetails(cardPresenter)
+        .sensoryFeedback(.selection, trigger: moveCount)
         .onChange(of: cards.sections.map(\.destination)) { _, destinations in
             // A section that comes back later starts out expanded.
             collapsedDestinations.formIntersection(destinations)
@@ -80,6 +83,9 @@ struct ScannedCardsView: View {
                 }
                 // Not animated, because the form is still in front. It would go back into the old chip otherwise.
                 cards.moveAll(from: section.destination, to: destination)
+                if destination != section.destination {
+                    moveCount += 1
+                }
                 openedDestination = destination
             }
             .navigationTransition(.zoom(sourceID: ChipID.opened, in: chipNamespace))

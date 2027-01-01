@@ -38,6 +38,7 @@ struct CollectionImportView: View {
         }
         .softToolbars()
         .interactiveDismissDisabled()
+        .sensoryFeedback(.selection, trigger: source)
     }
 
     private var sourcePicker: some View {

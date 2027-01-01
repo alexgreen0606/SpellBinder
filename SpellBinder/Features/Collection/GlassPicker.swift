@@ -10,6 +10,11 @@ enum GlassPickerStyle {
     static let toolbarHeight: CGFloat = 52
 }
 
+extension Font {
+    /// For glass buttons in a toolbar that have text instead of an icon.
+    static let toolbarText = Font.title3.weight(.semibold)
+}
+
 /// A glass bubble that shows the selected option. Tapping it expands it into a list of every option, or
 /// switches to the other option if there are only two.
 ///
@@ -26,6 +31,8 @@ struct GlassPicker<Value: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var id = UUID()
     @State private var frame = CGRect.zero
+    /// How often the user selected another option. The selection can also change in other ways, like when a form loads.
+    @State private var changeCount = 0
 
     private var isExpanded: Bool { presenter.menu?.id == id }
 
@@ -47,14 +54,21 @@ struct GlassPicker<Value: Hashable>: View {
                 presenter.menu?.sourceFrame = newFrame
             }
         }
+        .sensoryFeedback(.selection, trigger: changeCount)
         .accessibilityLabel(Text(title))
         .accessibilityValue(name(selection))
+    }
+
+    private func select(_ option: Value) {
+        guard option != selection else { return }
+        selection = option
+        changeCount += 1
     }
 
     private func activate() {
         if options.count == 2, let other = options.first(where: { $0 != selection }) {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
-                selection = other
+                select(other)
             }
         } else {
             expand()
@@ -70,7 +84,7 @@ struct GlassPicker<Value: Hashable>: View {
             selectedIndex: options.firstIndex(of: selection),
             sourceFrame: frame
         ) { index in
-            selection = options[index]
+            select(options[index])
         }
     }
 }
@@ -126,12 +140,20 @@ private struct GlassPickerLabel: View {
     let style: GlassPickerStyle
 
     var body: some View {
-        Text(text)
-            .font(style == .toolbar ? .title3.weight(.semibold) : nil)
+        label
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.horizontal, style == .toolbar ? 20 : 14)
             .frame(minHeight: style == .toolbar ? GlassPickerStyle.toolbarHeight : 36)
+    }
+
+    /// Only has its own font in a toolbar. Even `nil` would replace the one that the form gives it.
+    @ViewBuilder
+    private var label: some View {
+        switch style {
+        case .form: Text(text)
+        case .toolbar: Text(text).font(.toolbarText)
+        }
     }
 }
 

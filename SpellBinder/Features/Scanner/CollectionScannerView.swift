@@ -20,6 +20,8 @@ struct CollectionScannerView: View {
     @State private var scanner = CardScanner(isContinuous: true)
     @State private var cards: ScannedCards
     @State private var flyingCards: [FlyingCard] = []
+    /// How many cards were recognized since this opened.
+    @State private var scanCount = 0
     /// In global coordinates.
     @State private var trayFrame = CGRect.zero
     @State private var isTrayOpen = false
@@ -59,7 +61,8 @@ struct CollectionScannerView: View {
             .accessibilityHidden(true)
         }
         .glassPickerHost()
-        .sensoryFeedback(.success, trigger: trayCount) { $1 > $0 }
+        // As soon as a card starts moving to the tray.
+        .sensoryFeedback(.success, trigger: scanCount)
         // Not the preferred one, because that would also apply to the sheets.
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $isTrayOpen) {
@@ -91,6 +94,7 @@ struct CollectionScannerView: View {
 
     private func collect(_ card: CardScanner.ScannedCard) {
         cards.add(card.printing)
+        scanCount += 1
         if let quad = card.quad, !reduceMotion {
             flyingCards.append(FlyingCard(picture: card.picture, quad: quad))
         }

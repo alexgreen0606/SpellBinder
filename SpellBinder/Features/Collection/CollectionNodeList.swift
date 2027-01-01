@@ -223,6 +223,7 @@ struct CollectionNodeList: View {
                     selection = isEverythingSelected ? Selection() : everything
                 }
             }
+            .font(.toolbarText)
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
