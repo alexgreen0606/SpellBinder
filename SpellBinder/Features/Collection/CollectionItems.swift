@@ -17,6 +17,12 @@ struct CollectionItems: Identifiable {
 
     var count: Int { nodes.count + cardCount }
 
+    /// Where all of these are, or `nil` if they're in different places.
+    var place: CardPlace? {
+        let places = Set(nodes.map(\.place) + copies.map(\.card.place))
+        return places.count == 1 ? places.first : nil
+    }
+
     /// What to call all of these together, like "boxes" or "card", or "items" if there are different kinds.
     var noun: String {
         if nodes.isEmpty {

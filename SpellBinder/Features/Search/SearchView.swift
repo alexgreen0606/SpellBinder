@@ -14,11 +14,10 @@ struct SearchView: View {
     @State private var cardPresenter = CardPresenter()
     @State private var filters = CardFilters()
     @AppStorage("cardSorting.search") private var sorting = CardSorting.mostPopular
-    @AppStorage("cardGrouping.search") private var grouping = CardGrouping.ungrouped
     @State private var isFiltering = false
     @State private var isScanning = false
     @FocusState private var isSearchFocused: Bool
-    @Namespace private var cameraNamespace
+    @Namespace private var toolbarNamespace
 
     private var query: CardSearch.Query {
         CardSearch.Query(
@@ -33,7 +32,7 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             content
-                .searchable(text: $searchText, prompt: category.searchPrompt)
+                .debouncedSearchable(text: $searchText, prompt: category.searchPrompt)
                 .searchFocused($isSearchFocused)
                 // Keeps the toolbar visible while searching.
                 .searchPresentationToolbarBehavior(.avoidHidingContent)
@@ -53,43 +52,52 @@ struct SearchView: View {
                         }
                     }
                     if category == .cards {
-                        CollectionViewMenuItem(
-                            placement: .topBarLeading,
-                            sorting: $sorting,
-                            grouping: $grouping,
-                            filterCount: filters.activeCount
-                        ) {
-                            present($isFiltering)
+                        ToolbarItem(placement: .topBarLeading) {
+                            filterButton
                         }
+                        .matchedTransitionSource(id: "filter", in: toolbarNamespace)
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button("Scan Cards", systemImage: "camera") {
-                                present($isScanning)
+                            Button("Scan Cards", systemImage: "camera.viewfinder") {
+                                afterClosingKeyboard { isScanning = true }
                             }
                         }
-                        .matchedTransitionSource(id: "camera", in: cameraNamespace)
+                        .matchedTransitionSource(id: "camera", in: toolbarNamespace)
                     }
                 }
         }
-        .cardFilterSheet(isPresented: $isFiltering, filters: $filters)
         .fullScreenCover(isPresented: $isScanning) {
             CardScannerView()
-                .navigationTransition(.zoom(sourceID: "camera", in: cameraNamespace))
+                .navigationTransition(.zoom(sourceID: "camera", in: toolbarNamespace))
         }
+        .cardFilterSheet(
+            isPresented: $isFiltering,
+            filters: $filters,
+            zoomingFrom: "filter",
+            in: toolbarNamespace
+        )
         .cardDetails(cardPresenter)
     }
 
-    /// Closes the keyboard first if it's open.
-    private func present(_ isPresented: Binding<Bool>) {
+    private var filterButton: some View {
+        Button("Filter", systemImage: "line.3.horizontal.decrease") {
+            afterClosingKeyboard { isFiltering = true }
+        }
+        .badge(filters.activeCount)
+        .accessibilityValue("\(filters.activeCount) Active")
+    }
+
+    /// Closes the keyboard if it's open, then does something that covers the page, like opening a sheet.
+    private func afterClosingKeyboard(_ action: @escaping () -> Void) {
         guard isSearchFocused else {
-            isPresented.wrappedValue = true
+            action()
             return
         }
         isSearchFocused = false
         Task {
             // The search field has to start moving down first. Otherwise it would still be in the middle of the screen when
-            // the camera or the filters close, and only move then.
+            // the page is back, and only move then.
             try? await Task.sleep(for: .milliseconds(100))
-            isPresented.wrappedValue = true
+            action()
         }
     }
 
@@ -111,8 +119,7 @@ struct SearchView: View {
         case .cards:
             CardSearchResults(
                 search: search,
-                query: query,
-                grouping: grouping
+                query: query
             ) { tappedCard in
                 isSearchFocused = false
                 cardPresenter.openDetails(
@@ -121,8 +128,9 @@ struct SearchView: View {
                     label: nil
                 )
             }
-            // Keeps the first row away from the picker above it.
-            .contentMargins(.top, CardGrid.topMargin, for: .scrollContent)
+            .fixedHeader {
+                CardSortChip(sorting: $sorting) { isSearchFocused = false }
+            }
         case .sets:
             SetSearchResults(search: setSearch, text: searchText)
         case .decks:

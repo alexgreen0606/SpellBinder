@@ -75,6 +75,9 @@ final class CardSearch {
 
     /// Waits for a pause in typing or color changes, unless this is the first search. Other filters only change once the user
     /// is done with all of them. Cancel the previous call before each new one.
+    ///
+    /// The search field already waited for a pause before changing the name. This waits for a longer one, because Scryfall
+    /// limits how often the app can search.
     func searchAfterPause(for query: Query) async {
         let lastQuery = self.query
         let needsPause = lastQuery.map { $0.name != query.name || $0.colors != query.colors } ?? false
@@ -87,7 +90,7 @@ final class CardSearch {
         if case .loaded(let results) = phase, results.query == query, !results.isPreview { return }
         if needsPause {
             do {
-                try await Task.sleep(for: .milliseconds(500))
+                try await Task.sleep(for: .milliseconds(250))
             } catch {
                 return
             }

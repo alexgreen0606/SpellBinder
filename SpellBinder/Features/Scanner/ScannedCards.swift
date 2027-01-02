@@ -121,6 +121,9 @@ final class ScannedCards {
                 in: context
             )
         }
+        for library in CardLibrary.allCases {
+            CollectionCard.shareFavorites(in: library, context: context)
+        }
         prices.update(from: entries.compactMap(\.draft.card))
         // Autosaving can take a while. If this fails, it still tries again.
         try? context.save()

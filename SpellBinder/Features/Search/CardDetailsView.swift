@@ -140,7 +140,7 @@ struct CardDetailsView: View {
                 onSelect: select
             )
         }
-        .largeCard(cardPresenter) { _ in selection }
+        .largeCard(cardPresenter) { selection }
         // Not one of the navigator's sheets, because those can't open in front of this one.
         .sheet(item: $addition) {
             isAddButtonCovered = false

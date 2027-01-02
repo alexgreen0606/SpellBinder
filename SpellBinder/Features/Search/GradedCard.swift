@@ -206,11 +206,15 @@ struct GradedCardLabel: View {
         // The lines overlap a little, but only where neither has any text.
         VStack(alignment: .leading, spacing: -1.5 * scale) {
             if showsSetName {
-                // Only for the large card. Trying all of these takes too long for every card in a grid.
+                // Only for the large card. Trying both takes too long for every card in a grid.
                 ViewThatFits(in: .horizontal) {
-                    ForEach([1, 0.9, 0.8, 0.7, 0.6], id: \.self) { shrinkage in
-                        printingAndLanguage(fontSize: fontSize * scale * shrinkage)
-                    }
+                    // Takes as little space as it can, but then shrinks only as far as it has to.
+                    printingAndLanguage(fontSize: fontSize * scale * Self.minimumScale)
+                        .hidden()
+                        .frame(maxWidth: .infinity, minHeight: fontSize * scale * 1.2)
+                        .overlay {
+                            printingAndLanguage(fontSize: fontSize * scale)
+                        }
                     // For a set's name that's too long for one line.
                     printingAndLanguage(fontSize: fontSize * scale * 0.52, lineLimit: 2)
                 }
@@ -231,13 +235,17 @@ struct GradedCardLabel: View {
         .animation(reduceMotion ? nil : .smooth, value: details.language)
     }
 
+    /// How much the set can shrink to fit.
+    private static let minimumScale: CGFloat = 0.6
+
     private func printingAndLanguage(fontSize: CGFloat, lineLimit: Int = 1) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             printing
                 .lineLimit(lineLimit)
-                .minimumScaleFactor(0.6)
-            Spacer(minLength: 4 * scale)
-            if let language = details.language, language != .english {
+                .minimumScaleFactor(Self.minimumScale)
+            let language = details.language.flatMap { $0 == .english ? nil : $0 }
+            Spacer(minLength: language == nil ? 0 : 4 * scale)
+            if let language {
                 Text(verbatim: language.printedCode)
                     .lineLimit(1)
                     .contentTransition(.opacity)

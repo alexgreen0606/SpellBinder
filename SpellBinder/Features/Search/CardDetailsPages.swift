@@ -106,6 +106,7 @@ struct RelatedCardsView: View {
     let cards: [CardFacts.RelatedCard]
 
     @State private var printings: [UUID: ScryfallClient.CardResult] = [:]
+    @State private var isLoading = true
 
     var body: some View {
         List(cards) { card in
@@ -132,6 +133,8 @@ struct RelatedCardsView: View {
         if let printing = printings[card.id] {
             CardImageView(name: card.name, url: printing.images?.normal)
                 .accessibilityHidden(true)
+        } else if isLoading {
+            LoadingCard(hasCase: false)
         } else {
             CardShape()
                 .fill(.quaternary)
@@ -144,5 +147,6 @@ struct RelatedCardsView: View {
         let ids = cards.prefix(ScryfallClient.maxIDCount).map(\.id)
         let results = (try? await ScryfallClient.cards(ids: ids)) ?? []
         printings = Dictionary(results.map { ($0.id, $0) }) { first, _ in first }
+        isLoading = false
     }
 }

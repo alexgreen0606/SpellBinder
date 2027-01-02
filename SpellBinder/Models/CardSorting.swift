@@ -89,6 +89,8 @@ extension CardSorting {
         SortDescriptor(\CollectionCard.collectorNumber),
         SortDescriptor(\CollectionCard.finishName),
         SortDescriptor(\CollectionCard.languageCode),
+        // Only matters for copies in different places, among search results.
+        SortDescriptor(\CollectionCard.dateAdded),
     ]
 
     /// Does as much of the sorting as the database can. `stacks(of:prices:)` does the rest.

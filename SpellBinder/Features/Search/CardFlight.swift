@@ -219,6 +219,7 @@ private struct FlyingCard: View {
         LargeGradedCard(
             details: details,
             smallDetails: card.landsAsVariant ? card.item.variantDetails : nil,
+            labelLineCount: card.labelLineCount,
             width: card.frame.width,
             smallWidth: flight.destination?.width,
             isZoomed: isLarge,

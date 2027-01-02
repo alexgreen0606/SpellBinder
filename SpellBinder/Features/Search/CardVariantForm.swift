@@ -40,7 +40,7 @@ struct CardVariantForm: View {
                     ContentUnavailableView.search(text: searchText)
                 }
             }
-            .searchable(text: $searchText, prompt: "Search set names...")
+            .debouncedSearchable(text: $searchText, prompt: "Search set names...")
             // Keeps the close button visible while searching.
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .autocorrectionDisabled()
@@ -110,8 +110,9 @@ struct LoadMoreFooter: View {
                 Button("Couldn’t load more. Try again.", action: onLoadMore)
                     .padding()
             } else {
-                ProgressView()
-                    .padding()
+                LoadingCardRow()
+                    .padding(.horizontal)
+                    .padding(.top, CardGrid.spacing)
             }
         }
     }

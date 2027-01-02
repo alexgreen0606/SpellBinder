@@ -22,19 +22,20 @@ struct CollectionCardStack: Identifiable {
         card = self.copies[self.copies.count - 1]
     }
 
-    /// Puts copies of the same card together, where the first of them is.
+    /// Puts copies of the same card together if they're also in the same place, where the first of them is.
     static func stacks(of cards: [CollectionCard]) -> [CollectionCardStack] {
         var groups: [[CollectionCard]] = []
-        var indices: [CollectionCard.CopyID: Int] = [:]
+        /// The groups with each card, one for every place.
+        var indices: [CollectionCard.CopyID: [Int]] = [:]
         for card in cards {
             guard let id = card.copyID else {
                 groups.append([card])
                 continue
             }
-            if let index = indices[id] {
+            if let index = indices[id]?.first(where: { groups[$0][0].place == card.place }) {
                 groups[index].append(card)
             } else {
-                indices[id] = groups.count
+                indices[id, default: []].append(groups.count)
                 groups.append([card])
             }
         }
@@ -71,7 +72,7 @@ struct CollectionCardStack: Identifiable {
 
     var isInOneLanguage: Bool { copies.allSatisfy { $0.language == card.language } }
 
-    /// Whether any of the copies is a favorite, so that adding more of them doesn't change this.
+    /// The same for every copy.
     var isFavorite: Bool { copies.contains(where: \.isFavorite) }
 
     /// Every copy.
@@ -119,10 +120,13 @@ struct CollectionCardStack: Identifiable {
         }
     }
 
-    /// Makes every copy a favorite, or none of them.
+    /// Makes every copy in the same library a favorite, or none of them, even the ones in other places.
     func setFavorite(_ isFavorite: Bool, in context: ModelContext) {
         for copy in copies {
-            copy.isFavorite = isFavorite
+            // The others are usually done along with the first one.
+            if copy.isFavorite != isFavorite {
+                copy.setFavorite(isFavorite, in: context)
+            }
         }
         // Autosaving can take a while. If this fails, it still tries again.
         try? context.save()

@@ -133,7 +133,7 @@ struct CardForm: View {
                             chosenCardName
                         }
                         .glassPickerHost()
-                        .largeCard(cardPresenter) { _ in
+                        .largeCard(cardPresenter) {
                             draft.item
                         },
                     isShown: !isSearching

@@ -45,15 +45,17 @@ struct CardSidesView: View {
     var showsUsualBack: Bool?
     /// Whether to have the back ready before the card is turned around, with its sharper image.
     var preloadsBack = false
-    /// Shown until the front is ready.
+    /// Shown until the front is ready, instead of a shimmer.
     var placeholder: Image?
-    /// Whether the front shimmers until then if there's no placeholder.
-    var shimmers = false
+    /// Turn this off if something around the card already shows that the front is loading.
+    var shimmers = true
     /// Whether there's an `EmptyCardSlot` behind it until either side is ready.
     var isInSlot = false
     /// Called with the image of the front once it loads, and again with the sharper one if there is one.
     var onLoad: (Image) -> Void = { _ in }
-    /// The same for the back.
+    /// Called if the front doesn't load.
+    var onFail: () -> Void = {}
+    /// The same as `onLoad` for the back.
     var onBackLoad: (Image) -> Void = { _ in }
 
     @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
@@ -69,7 +71,8 @@ struct CardSidesView: View {
                 placeholder: placeholder,
                 shimmers: shimmers,
                 isInSlot: isInSlot,
-                onLoad: onLoad
+                onLoad: onLoad,
+                onFail: onFail
             )
         } back: {
             // Stays after the card is turned back, so that it can be seen turning.

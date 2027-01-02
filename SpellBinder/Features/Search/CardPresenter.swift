@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// Shows a card large, over the whole screen, or its details in a sheet. The details, or a sheet to edit the card, can also
-/// take the place of the large card.
+/// Shows a card large, over the whole screen, with the cards around it to swipe to, or its details in a sheet. The details, or
+/// a sheet to edit the card, can also take the place of the large card.
 @Observable
 final class CardPresenter {
     struct Presentation: Identifiable {
         let id = UUID()
+        /// The card to start with.
         let cardID: UUID
-        /// The card's image, if it has loaded.
+        /// That card's image, if it has loaded.
         let image: Image?
     }
 
@@ -44,7 +45,7 @@ final class CardPresenter {
     fileprivate private(set) var hasBackdrop = true
     /// Takes the card to its place in a sheet.
     fileprivate let flight = CardFlight()
-    /// The card that's hidden, so it looks like the large one is the same card.
+    /// The card that's hidden, because a copy of it is on its way to a sheet or back into its place.
     fileprivate var hiddenCardID: UUID?
     /// The latest one. Its place stays empty until it's there.
     private var arrival: Arrival?
@@ -184,6 +185,35 @@ final class CardPresenter {
     /// Where a card's `cardSource` is in global coordinates, if it's there.
     func sourceFrame(of cardID: UUID) -> CGRect? { sources[cardID]?.frame }
 
+    /// The same for any of `pages`. Lists only have views for the cards near the screen, so it's just past the edge of `screen` for
+    /// any other one: in the same column of the grid, or further along the row.
+    fileprivate func sourceFrame(of cardID: UUID, in pages: [LargeCardPages.Page], screen: CGRect) -> CGRect? {
+        if let source = sources[cardID] { return source.frame }
+        guard let index = pages.firstIndex(where: { $0.id == cardID }) else { return nil }
+        let column = pages[index].column
+        let visibleCards = pages.enumerated().compactMap { index, page in
+            sources[page.id].map { (index: index, column: page.column, frame: $0.frame) }
+        }
+        // The nearest one in the same column, or in any if there's none.
+        let neighbor = visibleCards.min { first, second in
+            let isInColumn = (first.column == column, second.column == column)
+            guard isInColumn.0 == isInColumn.1 else { return isInColumn.0 }
+            return abs(first.index - index) < abs(second.index - index)
+        }
+        guard let neighbor else { return nil }
+
+        // Leaves enough space for the shadow.
+        let margin: CGFloat = 20
+        let isBefore = index < neighbor.index
+        var frame = neighbor.frame
+        if column == nil {
+            frame.origin.x = isBefore ? screen.minX - frame.width - margin : screen.maxX + margin
+        } else {
+            frame.origin.y = isBefore ? screen.minY - frame.height - margin : screen.maxY + margin
+        }
+        return frame
+    }
+
     fileprivate func addSource(_ source: Source, for cardID: UUID) {
         sources[cardID] = source
         if let arrival, arrival.cardID == cardID {
@@ -219,7 +249,6 @@ final class CardPresenter {
         guard openReplacement == nil else { return }
         openReplacement = open
         guard !reduceMotion else {
-            hiddenCardID = nil
             close()
             return
         }
@@ -236,12 +265,11 @@ final class CardPresenter {
             // The two are in different windows, which don't always update in the same frame.
             try? await Task.sleep(for: .milliseconds(30))
             close()
-            await showHiddenCardBehindSheet()
         }
     }
 
-    /// Puts the hidden card back once the sheet covers it. Any earlier, and it would appear in its place while the large
-    /// one is still on its way to the sheet.
+    /// Puts the hidden card back once the sheet covers it. Any earlier, and it would appear in its place while the copy
+    /// is still on its way to the sheet.
     private func showHiddenCardBehindSheet() async {
         let cardID = hiddenCardID
         await flight.waitUntilEnd()
@@ -262,16 +290,25 @@ final class CardPresenter {
 }
 
 extension View {
-    /// Lets `presenter` show cards large. Their views have to use `cardSource`.
+    /// Lets `presenter` show any of `pages` large, and the user swipe from one to the next. Their views have to use
+    /// `cardSource`.
     ///
-    /// The large card has a button for each of the `actions`. `item` finds a card by its ID, and returns `nil` if it's
-    /// gone.
+    /// The large card has a button for each of the `actions`.
     func largeCard(
         _ presenter: CardPresenter,
         actions: LargeCardActions = LargeCardActions(),
-        item: @escaping (UUID) -> LargeCardItem?
+        pages: @escaping () -> LargeCardPages
     ) -> some View {
-        modifier(LargeCardPresentation(presenter: presenter, actions: actions, item: item))
+        modifier(LargeCardPresentation(presenter: presenter, actions: actions) { _ in pages() })
+    }
+
+    /// Lets `presenter` show a single card large, without any others to swipe to. `item` returns `nil` if it's gone.
+    func largeCard(_ presenter: CardPresenter, item: @escaping () -> LargeCardItem?) -> some View {
+        modifier(
+            LargeCardPresentation(presenter: presenter, actions: LargeCardActions()) { cardID in
+                LargeCardPages(pages: [LargeCardPages.Page(id: cardID)]) { _ in item() }
+            }
+        )
     }
 
     /// Lets `presenter` open the details of cards. Their views have to use `cardSource`. Already part of `largeCard`.
@@ -289,7 +326,8 @@ extension View {
 private struct LargeCardPresentation: ViewModifier {
     @Bindable var presenter: CardPresenter
     let actions: LargeCardActions
-    let item: (UUID) -> LargeCardItem?
+    /// Gets the card that was opened.
+    let pages: (UUID) -> LargeCardPages
 
     func body(content: Content) -> some View {
         content
@@ -299,7 +337,7 @@ private struct LargeCardPresentation: ViewModifier {
                     presenter: presenter,
                     presentation: presentation,
                     actions: actions,
-                    item: item
+                    pages: pages
                 )
                 .presentationBackground(.clear)
             }
@@ -335,38 +373,44 @@ private struct PresentedLargeCard: View {
     let presenter: CardPresenter
     let presentation: CardPresenter.Presentation
     let actions: LargeCardActions
-    let item: (UUID) -> LargeCardItem?
+    let pages: (UUID) -> LargeCardPages
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The whole screen in global coordinates, including the parts behind the bars.
+    @State private var screen = CGRect.zero
 
     var body: some View {
-        let cardID = presentation.cardID
-        if let item = item(cardID) {
-            LargeCard(
-                item: item,
-                image: presentation.image,
-                isHandingOver: presenter.isHandingOver,
-                hasBackdrop: presenter.hasBackdrop,
-                onOpenDetails: presenter.showsDetailsButton ? {
-                    presenter.openDetails(of: $0, reduceMotion: reduceMotion)
-                } : nil,
-                actions: actions,
-                onReplace: { card, open in
-                    presenter.replace(card, reduceMotion: reduceMotion) {
-                        open(card, presenter.flight)
-                    }
-                },
-                sourceFrame: { presenter.sourceFrame(of: cardID) },
-                onHideSource: { presenter.hiddenCardID = $0 ? cardID : nil },
-                onClose: presenter.close
-            )
-        } else {
-            // It was deleted in the meantime, like on another device.
-            Color.clear
-                .onAppear {
-                    presenter.hiddenCardID = nil
-                    presenter.close()
+        let pages = pages(presentation.cardID)
+        LargeCard(
+            pages: pages,
+            firstID: presentation.cardID,
+            image: presentation.image,
+            isHandingOver: presenter.isHandingOver,
+            hasBackdrop: presenter.hasBackdrop,
+            onOpenDetails: presenter.showsDetailsButton ? {
+                presenter.openDetails(of: $0, reduceMotion: reduceMotion)
+            } : nil,
+            actions: actions,
+            onReplace: { card, open in
+                presenter.replace(card, reduceMotion: reduceMotion) {
+                    open(card, presenter.flight)
                 }
+            },
+            sourceFrame: { presenter.sourceFrame(of: $0, in: pages.pages, screen: screen) },
+            onHideSource: { presenter.hiddenCardID = $0 },
+            onClose: presenter.close
+        )
+        .onGeometryChange(for: CGRect.self) { geometry in
+            let frame = geometry.frame(in: .global)
+            let insets = geometry.safeAreaInsets
+            return CGRect(
+                x: frame.minX - insets.leading,
+                y: frame.minY - insets.top,
+                width: frame.width + insets.leading + insets.trailing,
+                height: frame.height + insets.top + insets.bottom
+            )
+        } action: { frame in
+            screen = frame
         }
     }
 }

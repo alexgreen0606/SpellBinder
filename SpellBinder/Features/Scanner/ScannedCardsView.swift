@@ -146,15 +146,12 @@ struct ScannedCardsView: View {
             open(entry)
         } label: {
             if let card = entry.draft.card {
-                GradedCard(details: details(of: entry)) {
-                    CardSidesView(
-                        name: card.printedName,
-                        url: card.images?.normal,
-                        back: card.back,
-                        shimmers: true,
-                        isInSlot: true
-                    )
-                }
+                LoadingGradedCard(
+                    details: details(of: entry),
+                    name: card.printedName,
+                    url: card.images?.normal,
+                    back: card.back
+                )
             }
         }
         .buttonStyle(.plain)

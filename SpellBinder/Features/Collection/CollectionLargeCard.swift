@@ -2,21 +2,21 @@ import SwiftData
 import SwiftUI
 
 extension View {
-    /// Lets `presenter` show any of `stacks` large in the place where they're kept, with buttons to favorite, edit,
-    /// and delete them.
+    /// Lets `presenter` show any card in `groups` large in the place where it's kept, with buttons to favorite, edit,
+    /// and delete it. The user can swipe through all of them, so leave out the groups that are collapsed.
     func collectionLargeCard(
         _ presenter: CardPresenter,
         library: CardLibrary,
-        stacks: @escaping () -> [CollectionCardStack]
+        groups: @escaping () -> [CardGroup]
     ) -> some View {
-        modifier(CollectionLargeCard(presenter: presenter, library: library, stacks: stacks))
+        modifier(CollectionLargeCard(presenter: presenter, library: library, groups: groups))
     }
 }
 
 private struct CollectionLargeCard: ViewModifier {
     let presenter: CardPresenter
     let library: CardLibrary
-    let stacks: () -> [CollectionCardStack]
+    let groups: () -> [CardGroup]
 
     @Environment(\.modelContext) private var modelContext
     @Environment(CardPrices.self) private var prices
@@ -27,12 +27,8 @@ private struct CollectionLargeCard: ViewModifier {
             presenter,
             actions: LargeCardActions(
                 library: library,
-                isFavorite: { cardID in
-                    Binding {
-                        stack(with: cardID)?.isFavorite ?? false
-                    } set: { isFavorite in
-                        stack(with: cardID)?.setFavorite(isFavorite, in: modelContext)
-                    }
+                setFavorite: { cardID, isFavorite in
+                    stack(with: cardID)?.setFavorite(isFavorite, in: modelContext)
                 },
                 onEdit: { card, flight in
                     if let stack = stack(with: card.item.id) {
@@ -48,12 +44,27 @@ private struct CollectionLargeCard: ViewModifier {
                     }
                 }
             )
+        ) {
+            pages
+        }
+    }
+
+    private var pages: LargeCardPages {
+        let groups = groups()
+        let stacks = Dictionary(groups.flatMap(\.stacks).map { ($0.id, $0) }) { first, _ in first }
+        return LargeCardPages(
+            pages: groups.flatMap { group in
+                group.stacks.enumerated().map { index, stack in
+                    LargeCardPages.Page(id: stack.id, column: index % CollectionCardGridRow.columnCount)
+                }
+            },
+            isFavorite: { stacks[$0]?.isFavorite ?? false }
         ) { cardID in
-            stack(with: cardID)?.largeCardItem(with: prices, showsQuantity: true)
+            stacks[cardID]?.largeCardItem(with: prices, showsQuantity: true)
         }
     }
 
     private func stack(with id: UUID) -> CollectionCardStack? {
-        stacks().first { $0.id == id }
+        groups().lazy.flatMap(\.stacks).first { $0.id == id }
     }
 }

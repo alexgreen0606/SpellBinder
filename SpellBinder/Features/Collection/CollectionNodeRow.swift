@@ -2,12 +2,13 @@ import SwiftData
 import SwiftUI
 
 /// A node in the collection or the lists, with a summary of what's directly inside it and the value of every card in it.
-/// Swiping it asks whether to delete it.
+/// Only counts what matches the filters, if there are any. Swiping it asks whether to delete it.
 struct CollectionNodeRow: View {
     /// The space that the list leaves above and below a row's content.
     private static let verticalInset: CGFloat = 15
 
     let node: CollectionNode
+    let filters: CardFilters
     /// The global frame of the list, including the parts behind the bars.
     let listFrame: CGRect
 
@@ -23,16 +24,17 @@ struct CollectionNodeRow: View {
     @ScaledMetric private var confirmationHeight = 260.0
 
     var body: some View {
+        let contents = CollectionContents(of: node, filters: filters, prices: prices)
         HStack {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(node.name)
-                    summary
+                    CollectionCountsView(contents: contents)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     // There's no room for it next to large text.
                     if dynamicTypeSize.isAccessibilitySize {
-                        value
+                        value(of: contents)
                     }
                 }
             } icon: {
@@ -54,7 +56,7 @@ struct CollectionNodeRow: View {
             }
             Spacer(minLength: 0)
             if !dynamicTypeSize.isAccessibilitySize {
-                value
+                value(of: contents)
                     .layoutPriority(1)
             }
         }
@@ -86,34 +88,9 @@ struct CollectionNodeRow: View {
         }
     }
 
-    @ViewBuilder
-    private var value: some View {
-        if let value = prices.value(of: node) {
-            Text(value, format: .cardValue)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .accessibilityLabel("Value: \(value, format: .currency(code: "USD"))")
-        }
-    }
-
-    /// The number of nodes of each kind, then the number of cards. Nothing if there's nothing inside.
-    @ViewBuilder
-    private var summary: some View {
-        let children = Dictionary(grouping: node.children ?? [], by: \.kind)
-        let cardCount = (node.cards ?? []).reduce(0) { $0 + $1.quantity }
-        if !children.isEmpty || cardCount > 0 {
-            HStack(spacing: 10) {
-                ForEach(CollectionKind.allCases, id: \.self) { kind in
-                    if let count = children[kind]?.count {
-                        CountLabel(count: count, name: kind.name, image: Image(systemName: kind.systemImage))
-                    }
-                }
-                if cardCount > 0 {
-                    CountLabel(cardCount: cardCount)
-                }
-            }
-        }
+    private func value(of contents: CollectionContents) -> some View {
+        CollectionValueView(contents: contents)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
     }
 }

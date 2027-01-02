@@ -10,6 +10,8 @@ struct LargeGradedCard<Card: View>: View {
     let details: GradedCardDetails
     /// What the small card says, if that's something else.
     var smallDetails: GradedCardDetails?
+    /// How many prices the label has room for while it's large, if that's more than it has. Cards next to each other need the same.
+    var labelLineCount: Int?
     /// The width of the case.
     let width: CGFloat
     /// The width of the small card's case, or `nil` if there isn't one to look like.
@@ -26,8 +28,7 @@ struct LargeGradedCard<Card: View>: View {
 
     private var largeDetails: GradedCardDetails {
         var largeDetails = details
-        // There's nothing next to it to line up with.
-        largeDetails.labelLineCount = details.prices.count
+        largeDetails.labelLineCount = labelLineCount ?? details.prices.count
         return largeDetails
     }
 

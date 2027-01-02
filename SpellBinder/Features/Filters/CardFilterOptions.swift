@@ -45,13 +45,11 @@ extension CardFilters.ChoiceField {
         case .printedInRarity: "Ever Printed at Rarity"
         case .printedInGame: "Ever Released In"
         case .printedInLanguage: "Ever Printed in Language"
-        case .cheapest: "Cheapest Printing In"
         case .watermark: "Watermark"
         case .artwork: "Has"
         case .border: "Border"
         case .frame: "Frame"
         case .frameEffect: "Frame Effect"
-        case .stamp: "Security Stamp"
         case .finish: "Finish"
         case .foilStyle: "Special Treatment"
         case .game: "Available In"
@@ -96,7 +94,6 @@ extension CardFilters.ChoiceField {
         case .language:
             [Option("any", "Any Language")] + Self.languages
         case .printedInLanguage: Self.languages
-        case .cheapest: [Option("usd", "Dollars"), Option("eur", "Euros"), Option("tix", "Tickets")]
         case .artwork:
             [
                 Option("flavor", "Flavor Text"),
@@ -121,15 +118,6 @@ extension CardFilters.ChoiceField {
                 Option("future", "Future"),
             ]
         case .frameEffect: Self.frameEffects
-        case .stamp:
-            [
-                Option("oval", "Oval"),
-                Option("triangle", "Triangle"),
-                Option("acorn", "Acorn"),
-                Option("arena", "Arena"),
-                Option("circle", "Circle"),
-                Option("heart", "Heart"),
-            ]
         case .finish:
             [
                 Option("nonfoil", "Regular"),
@@ -367,9 +355,6 @@ private extension CardFilters.ChoiceField {
         Option("extendedart", "Extended Art"),
         Option("inverted", "Inverted"),
         Option("etched", "Etched"),
-        Option("legendary", "Legendary"),
-        Option("enchantment", "Enchantment"),
-        Option("snow", "Snow"),
         Option("colorshifted", "Colorshifted"),
         Option("devoid", "Devoid"),
         Option("miracle", "Miracle"),
@@ -470,8 +455,6 @@ private extension CardFilters.ChoiceField {
         Option("leveler", "Leveler"),
         Option("reversible", "Reversible"),
         Option("planar", "Planar"),
-        Option("vanguard", "Vanguard"),
-        Option("token", "Token"),
         Option("artseries", "Art Series"),
     ]
 
@@ -504,10 +487,8 @@ private extension CardFilters.ChoiceField {
         Option("boosterfun", "Booster Fun"),
         Option("masterpiece", "Masterpiece"),
         Option("spotlight", "Story Spotlight"),
-        Option("scryfallpreview", "Scryfall Preview"),
         Option("oversized", "Oversized"),
         Option("digital", "Digital Only"),
-        Option("hires", "High-Resolution Scan"),
     ]
 
     static let landCycles: [CardFilterOption] = [

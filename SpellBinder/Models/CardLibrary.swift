@@ -57,14 +57,6 @@ extension CardLibrary {
         }
     }
 
-    /// Goes next to `favoritesName`.
-    var favoritesImage: Image {
-        switch self {
-        case .collection: Image(systemName: "star")
-        case .lists: Image(.chalice)
-        }
-    }
-
     /// The title of a button that makes a card a favorite, or no longer one.
     func favoriteTitle(isFavorite: Bool) -> String {
         switch self {

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Every card in a set, loaded one page at a time.
+/// Every card in a set that matches some filters, loaded one page at a time.
 @Observable
 final class SetCards {
     enum Phase {
@@ -23,8 +23,8 @@ final class SetCards {
     /// `nil` once there are no more.
     @ObservationIgnored private var nextPage: URL?
 
-    init(_ set: ScryfallClient.CardSet) {
-        nextPage = ScryfallClient.cardsURL(of: set)
+    init(_ set: ScryfallClient.CardSet, filters: CardFilters = CardFilters()) {
+        nextPage = ScryfallClient.cardsURL(of: set, filters: filters)
     }
 
     /// The printing that a card is a copy of.
@@ -46,6 +46,9 @@ final class SetCards {
                     try await Task.sleep(for: .milliseconds(500))
                 }
             }
+            phase = .loaded
+        } catch let error as ScryfallClient.ResponseError where error.statusCode == 400 {
+            // The user can type anything into some filters. Nothing matches if Scryfall doesn't understand any of it.
             phase = .loaded
         } catch {
             // It only gets canceled when the page goes away. It continues once that's back.

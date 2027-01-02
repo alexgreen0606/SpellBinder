@@ -2,16 +2,11 @@ import SwiftUI
 
 /// A scrolling grid of cards that loads more as it nears the end.
 ///
-/// If the cards are grouped, any page can have cards for any group. Then it loads many at once instead, and has a button to
-/// load more.
-///
 /// Fades in any cards that are added to the first page. Give it a new identity to show different cards.
 struct CardGrid: View {
     static let spacing: CGFloat = 8
     /// The space between a toolbar and the content that starts below it.
     static let topMargin: CGFloat = 12
-    /// How many cards to load at once if they're grouped.
-    private static let groupedCardCount = 2000
     static let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: 3)
 
     let firstPage: ScryfallClient.CardPage
@@ -27,20 +22,11 @@ struct CardGrid: View {
     let isStacked: Bool
     /// Whether the cards stand for variants, which are in cases, or for cards in general.
     let showsVariants: Bool
-    /// What to split the cards into sections by, which can be collapsed.
-    let grouping: CardGrouping
-    /// The order that the cards are in.
-    let sorting: CardSorting
     let onSelect: (TappedCard) -> Void
     /// Called with a card whenever it moves. Doesn't include its image.
     let onMove: (TappedCard) -> Void
 
     @State private var pages: CardPages
-    @State private var collapsedGroups = CollapsedCardGroups()
-    /// Whether it's loading the cards for the groups.
-    @State private var isLoadingGroups = false
-    /// How often the user asked for more cards while they're grouped.
-    @State private var groupLoadCount = 0
 
     init(
         firstPage: ScryfallClient.CardPage,
@@ -50,8 +36,6 @@ struct CardGrid: View {
         stack: TappedCard? = nil,
         isStacked: Bool = false,
         showsVariants: Bool = true,
-        grouping: CardGrouping = .ungrouped,
-        sorting: CardSorting = .mostPopular,
         onSelect: @escaping (TappedCard) -> Void,
         onMove: @escaping (TappedCard) -> Void = { _ in }
     ) {
@@ -62,8 +46,6 @@ struct CardGrid: View {
         self.stack = stack
         self.isStacked = isStacked
         self.showsVariants = showsVariants
-        self.grouping = grouping
-        self.sorting = sorting
         self.onSelect = onSelect
         self.onMove = onMove
         _pages = State(initialValue: CardPages(firstPage: firstPage))
@@ -84,12 +66,9 @@ struct CardGrid: View {
         let labels = showsVariants ? Self.labels(of: pages.cards) : [:]
         return ScrollView {
             LazyVGrid(columns: Self.columns, spacing: Self.spacing) {
-                if grouping == .ungrouped {
-                    items(for: pages.cards, labels: labels)
-                } else {
-                    ForEach(grouping.groups(of: pages.cards, sorting: sorting)) { group in
-                        section(for: group, labels: labels)
-                    }
+                items(for: pages.cards, labels: labels)
+                ForEach(0..<loadingCardCount, id: \.self) { _ in
+                    LoadingCard(hasCase: showsVariants)
                 }
             }
             .padding(.horizontal)
@@ -98,36 +77,11 @@ struct CardGrid: View {
             footer
             moreFooter
         }
+        .belowCollapsingHeader()
         .scrollDismissesKeyboard(.immediately)
         .onChange(of: firstPage.data.map(\.id)) {
             withAnimation {
                 pages = CardPages(firstPage: firstPage)
-            }
-        }
-        .task(id: groupLoadCount) {
-            guard grouping != .ungrouped else { return }
-            isLoadingGroups = true
-            await pages.loadMore(upTo: Self.groupedCardCount)
-            isLoadingGroups = false
-        }
-    }
-
-    private func section(for group: CardResultGroup, labels: [UUID: GradedCardDetails]) -> some View {
-        let isExpanded = !collapsedGroups.contains(group.id)
-        return Section {
-            if isExpanded {
-                items(for: group.cards, labels: labels)
-            }
-        } header: {
-            CardGroupHeader(
-                name: group.name ?? "",
-                quantity: group.cards.count,
-                selectedQuantity: 0,
-                isExpanded: isExpanded
-            ) {
-                withAnimation {
-                    collapsedGroups.toggle(group.id)
-                }
             }
         }
     }
@@ -155,30 +109,25 @@ struct CardGrid: View {
             }
             .zIndex(card.id == stack?.card.id ? 1 : 0)
             .onAppear {
-                if grouping == .ungrouped, card.id == pages.cards.last?.id {
+                if card.id == pages.cards.last?.id {
                     Task { await pages.loadMore() }
                 }
             }
         }
     }
 
+    /// How many places to fill below the cards while there are more on the way. Completes the last row, and adds another one.
+    private var loadingCardCount: Int {
+        guard pages.hasMore, !pages.didFailToLoadMore else { return 0 }
+        let columnCount = Self.columns.count
+        return 2 * columnCount - pages.cards.count % columnCount
+    }
+
     @ViewBuilder
     private var footer: some View {
         if pages.didFailToLoadMore {
             Button("Couldn’t load more. Try again.") {
-                if grouping == .ungrouped {
-                    Task { await pages.loadMore() }
-                } else {
-                    groupLoadCount += 1
-                }
-            }
-            .padding()
-        } else if isLoadingGroups, pages.hasMore {
-            ProgressView()
-                .padding()
-        } else if grouping != .ungrouped, pages.hasMore {
-            Button("Load More Cards") {
-                groupLoadCount += 1
+                Task { await pages.loadMore() }
             }
             .padding()
         }

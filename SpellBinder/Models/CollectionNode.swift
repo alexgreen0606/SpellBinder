@@ -56,6 +56,11 @@ final class CollectionNode: TreeNode {
         set { cardGroupingName = newValue.rawValue }
     }
 
+    /// Whether there's such a card anywhere inside.
+    func containsCard(where isMatch: (CollectionCard) -> Bool) -> Bool {
+        (cards ?? []).contains(where: isMatch) || (children ?? []).contains { $0.containsCard(where: isMatch) }
+    }
+
     /// Matches the nodes directly at `place`.
     ///
     /// Can't be shared through `TreeNode`: in release builds, SwiftData crashes on predicates that use a
@@ -66,6 +71,13 @@ final class CollectionNode: TreeNode {
             return #Predicate { $0.parent == nil && $0.libraryName == libraryName }
         }
         return #Predicate { $0.parent?.uuid == parentID }
+    }
+}
+
+extension [CollectionNode] {
+    /// These nodes and all the ones inside them, each followed by what's inside it. Everything inside is in the user's own order.
+    var withDescendants: [CollectionNode] {
+        flatMap { [$0] + ($0.children ?? []).inManualOrder().withDescendants }
     }
 }
 

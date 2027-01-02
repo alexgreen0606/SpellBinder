@@ -14,12 +14,15 @@ final class CardMagnifier {
     /// The point of the card that was between the fingers at the start, and stays there. Can be outside of the card. Kept
     /// afterwards, so that the card shrinks back toward the same point.
     fileprivate private(set) var anchor = UnitPoint.center
-    /// Where the card is while it isn't magnified, in global coordinates.
-    @ObservationIgnored fileprivate var cardFrame = CGRect.zero
+    /// The card that the user last pinched. Kept afterwards for the same reason.
+    fileprivate private(set) var cardID: UUID?
+    /// Where the cards are while they aren't magnified, in global coordinates, by their ID.
+    @ObservationIgnored fileprivate var cardFrames: [UUID: CGRect] = [:]
 
     /// `location` is the point between the fingers, in global coordinates.
-    fileprivate func start(at location: CGPoint) {
-        guard !cardFrame.isEmpty else { return }
+    fileprivate func start(_ cardID: UUID, at location: CGPoint) {
+        guard let cardFrame = cardFrames[cardID], !cardFrame.isEmpty else { return }
+        self.cardID = cardID
         anchor = UnitPoint(
             x: (location.x - cardFrame.minX) / cardFrame.width,
             y: (location.y - cardFrame.minY) / cardFrame.height
@@ -50,36 +53,42 @@ final class CardMagnifier {
 }
 
 extension View {
-    /// Makes this the card that `magnifier` magnifies.
-    func magnified(by magnifier: CardMagnifier) -> some View {
-        modifier(MagnifiedCard(magnifier: magnifier))
+    /// Makes this a card that `magnifier` can magnify.
+    func magnified(by magnifier: CardMagnifier, cardID: UUID) -> some View {
+        modifier(MagnifiedCard(magnifier: magnifier, cardID: cardID))
     }
 
-    /// Lets the user pinch anywhere in this view to use `magnifier`.
-    func magnifyGesture(_ magnifier: CardMagnifier, isEnabled: Bool) -> some View {
-        gesture(CardPinchGesture(magnifier: magnifier, isEnabled: isEnabled))
+    /// Lets the user pinch anywhere in this view to magnify the card with `cardID`, which is only called once they start.
+    func magnifyGesture(_ magnifier: CardMagnifier, cardID: @escaping () -> UUID, isEnabled: Bool) -> some View {
+        gesture(CardPinchGesture(magnifier: magnifier, cardID: cardID, isEnabled: isEnabled))
     }
 }
 
 /// The only view that updates while the fingers move.
 private struct MagnifiedCard: ViewModifier {
     let magnifier: CardMagnifier
+    let cardID: UUID
 
     func body(content: Content) -> some View {
+        let isMagnified = magnifier.cardID == cardID
         content
-            .scaleEffect(magnifier.scale, anchor: magnifier.anchor)
-            .offset(magnifier.offset)
+            .scaleEffect(isMagnified ? magnifier.scale : 1, anchor: isMagnified ? magnifier.anchor : .center)
+            .offset(isMagnified ? magnifier.offset : .zero)
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { frame in
-                magnifier.cardFrame = frame
+                magnifier.cardFrames[cardID] = frame
+            }
+            .onDisappear {
+                magnifier.cardFrames[cardID] = nil
             }
     }
 }
 
-/// Unlike `MagnifyGesture`, this knows where the fingers move.
+/// Unlike `MagnifyGesture`, this knows where the fingers move, and a scroll view never takes them over.
 private struct CardPinchGesture: UIGestureRecognizerRepresentable {
     let magnifier: CardMagnifier
+    let cardID: () -> UUID
     let isEnabled: Bool
 
     final class Coordinator {
@@ -92,22 +101,22 @@ private struct CardPinchGesture: UIGestureRecognizerRepresentable {
         Coordinator()
     }
 
-    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
-        let recognizer = UIPinchGestureRecognizer()
+    func makeUIGestureRecognizer(context: Context) -> CardPinchRecognizer {
+        let recognizer = CardPinchRecognizer()
         recognizer.isEnabled = isEnabled
         return recognizer
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ recognizer: CardPinchRecognizer, context: Context) {
         recognizer.isEnabled = isEnabled
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ recognizer: CardPinchRecognizer, context: Context) {
         let coordinator = context.coordinator
         let location = context.converter.location(in: .global)
         switch recognizer.state {
         case .began:
-            magnifier.start(at: location)
+            magnifier.start(cardID(), at: location)
             magnifier.update(scale: recognizer.scale, movedBy: .zero)
         case .changed:
             // The point between the fingers jumps when one of them lifts, but the card shouldn't.
@@ -128,5 +137,68 @@ private struct CardPinchGesture: UIGestureRecognizerRepresentable {
         }
         coordinator.location = location
         coordinator.touchCount = recognizer.numberOfTouches
+    }
+}
+
+/// Begins as soon as there are two fingers, instead of when they move apart. Otherwise, if they also move sideways, a scroll view
+/// would start to scroll first. Once it has, this doesn't begin anymore.
+///
+/// Keeps going until both fingers lift.
+private final class CardPinchRecognizer: UIGestureRecognizer {
+    /// How much further apart the fingers are than at the start.
+    private(set) var scale: CGFloat = 1
+    /// At most two.
+    private var fingers: [UITouch] = []
+    /// How far apart the fingers were when `scale` was 1.
+    private var initialDistance: CGFloat = 1
+
+    private var isPinching: Bool { state == .began || state == .changed }
+
+    private var distance: CGFloat {
+        let locations = fingers.map { $0.location(in: nil) }
+        return max(1, hypot(locations[0].x - locations[1].x, locations[0].y - locations[1].y))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            if fingers.count < 2 {
+                fingers.append(touch)
+            } else {
+                ignore(touch, for: event)
+            }
+        }
+        guard fingers.count == 2 else { return }
+        // Doesn't jump if one of them was lifted in between.
+        initialDistance = distance / scale
+        if state == .possible {
+            state = .began
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard isPinching else { return }
+        if fingers.count == 2 {
+            scale = distance / initialDistance
+        }
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        fingers.removeAll(where: touches.contains)
+        if fingers.isEmpty {
+            state = isPinching ? .ended : .failed
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        fingers.removeAll(where: touches.contains)
+        if fingers.isEmpty {
+            state = isPinching ? .cancelled : .failed
+        }
+    }
+
+    override func reset() {
+        scale = 1
+        fingers = []
     }
 }

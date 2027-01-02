@@ -78,19 +78,25 @@ struct DestinationForm: View {
     /// inside.
     /// - Parameters:
     ///   - origin: Shows `source` in the route to the destination.
-    ///   - source: Where the items are now, which can't be chosen.
+    ///   - source: Where the items are now.
+    ///   - canChooseSource: Whether `source` can be chosen too, because some of the items are further inside.
     ///   - excludedNodes: The nodes among the items, which can't go inside themselves or in another library.
     init(
         _ title: LocalizedStringKey,
         origin: DestinationChip,
         source: CardPlace,
+        canChooseSource: Bool = false,
         excludedNodes: [CollectionNode],
         onConfirm: @escaping (CardPlace) -> Void
     ) {
         self.title = title
         self.origin = origin
         self.onConfirm = onConfirm
-        let options = DestinationOptions(source: source, excludedNodes: excludedNodes)
+        let options = DestinationOptions(
+            source: source,
+            canChooseSource: canChooseSource,
+            excludedNodes: excludedNodes
+        )
         self.options = options
         var start = source.node
         while let node = start, !options.contains(anyOf: node.children) {
@@ -104,7 +110,7 @@ struct DestinationForm: View {
     private var destination: CardPlace? {
         guard let library = category.library, options.canUse(library) else { return nil }
         let place = CardPlace(paths[library]?.last, in: library)
-        return place != options.source ? place : nil
+        return options.canChooseSource || place != options.source ? place : nil
     }
 
     private var path: Binding<[CollectionNode]> {
@@ -276,6 +282,8 @@ struct DestinationForm: View {
 private struct DestinationOptions {
     /// Where the items already are, if they're anywhere.
     var source: CardPlace?
+    /// Whether the source can be chosen, because some of the items are further inside.
+    var canChooseSource = false
     /// The nodes among the items.
     var excludedNodes: [CollectionNode] = []
 
@@ -287,7 +295,7 @@ private struct DestinationOptions {
     func contains(_ node: CollectionNode) -> Bool {
         guard !excludedNodes.contains(node) else { return false }
         // The source itself is only useful for getting to what's inside it.
-        return node != source?.node || contains(anyOf: node.children)
+        return canChooseSource || node != source?.node || contains(anyOf: node.children)
     }
 
     func contains(anyOf nodes: [CollectionNode]?) -> Bool {

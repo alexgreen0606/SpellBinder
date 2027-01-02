@@ -230,9 +230,8 @@ extension CardFilters {
         case manaValueParity, manaKind
         case legal, banned, restricted, deckRole
         case rarity, set, block, setType, cube, printedInSet, printedInRarity, printedInGame, printedInLanguage
-        case cheapest
         case watermark, artwork
-        case border, frame, frameEffect, stamp, finish, foilStyle
+        case border, frame, frameEffect, finish, foilStyle
         case game, language, promo
         case layout, characteristic, printing, new
         case landCycle
@@ -251,12 +250,10 @@ extension CardFilters {
             case .setType: "settype"
             case .cube: "cube"
             case .printedInSet, .printedInRarity, .printedInGame, .printedInLanguage: "in"
-            case .cheapest: "cheapest"
             case .watermark: "watermark"
             case .artwork: "has"
             case .border: "border"
             case .frame, .frameEffect: "frame"
-            case .stamp: "stamp"
             case .game: "game"
             case .language: "lang"
             case .new: "new"
@@ -288,7 +285,6 @@ extension CardFilters {
             case .type: ["ongoing", "boss", "event", "hero", "dungeon", "conspiracy"].contains(value)
             case .setType:
                 ["vanguard", "minigame", "token", "memorabilia", "planechase", "archenemy"].contains(value)
-            case .layout: value == "vanguard"
             default: false
             }
         }
@@ -302,7 +298,7 @@ extension CardFilters {
         }
     }
 
-    func needsAll(_ field: ChoiceField) -> Bool {
+    nonisolated func needsAll(_ field: ChoiceField) -> Bool {
         self[field].needsAll ?? field.needsAllByDefault
     }
 }
@@ -314,8 +310,7 @@ extension CardFilters {
         case manaValue, power, toughness, powerAndToughness, loyalty
         case colorCount, identityCount
         case usd, usdFoil, eur, tix
-        case collectorNumber, year, printCount, setCount, paperPrintCount, paperSetCount
-        case artistCount, illustrationCount
+        case collectorNumber, year, printCount
         case commanderRank
 
         fileprivate var key: String {
@@ -334,11 +329,6 @@ extension CardFilters {
             case .collectorNumber: "cn"
             case .year: "year"
             case .printCount: "prints"
-            case .setCount: "sets"
-            case .paperPrintCount: "paperprints"
-            case .paperSetCount: "papersets"
-            case .artistCount: "artists"
-            case .illustrationCount: "illustrations"
             case .commanderRank: "edhrec"
             }
         }
@@ -356,9 +346,13 @@ extension CardFilters {
         var minimum = ""
         var maximum = ""
 
+        /// `nil` if there's none, or if it isn't a number.
+        var minimumValue: Decimal? { Self.number(in: minimum) }
+        var maximumValue: Decimal? { Self.number(in: maximum) }
+
         fileprivate func terms(for field: NumberField) -> [String] {
-            let minimum = Self.number(in: minimum)
-            let maximum = Self.number(in: maximum)
+            let minimum = minimumValue
+            let maximum = maximumValue
             if let minimum, minimum == maximum {
                 return ["\(field.key)=\(minimum)"]
             }
@@ -431,42 +425,53 @@ extension CardFilters {
         case syntax
 
         fileprivate func terms(for text: String) -> [String] {
-            // The keyboard types curly ones, which don't mean anything to Scryfall.
-            let text = text
+            // A regular expression already has slashes around it.
+            let phrases = phrases(in: text).map { Self.isPattern($0) ? $0 : CardFilters.quoted($0) }
+            guard !phrases.isEmpty else { return [] }
+            return switch self {
+            case .rules: phrases.map { "oracle:\($0)" }
+            case .excludedRules: phrases.map { "-oracle:\($0)" }
+            case .fullRules: phrases.map { "fulloracle:\($0)" }
+            case .flavor: phrases.map { "flavor:\($0)" }
+            case .lore: phrases.map { "lore:\($0)" }
+            case .artist: [CardFilters.anyOf(phrases.map { "artist:\($0)" })]
+            case .functionTags: phrases.map { "function:\($0)" }
+            case .artTags: phrases.map { "art:\($0)" }
+            // In parentheses, so that an “or” doesn't include the other filters.
+            case .syntax: ["(\(Self.straightened(text)))"]
+            }
+        }
+
+        /// The separate things to look for in what the user typed.
+        func phrases(in text: String) -> [String] {
+            let text = Self.straightened(text)
+            guard !text.isEmpty else { return [] }
+            switch self {
+            case .rules, .excludedRules, .fullRules, .flavor, .lore:
+                // Each word, or several if they're in quotes. The whole text if it's a regular expression.
+                return Self.isPattern(text)
+                    ? [text]
+                    : text.matches(of: /"([^"]+)"?|[^\s"]+/).map { String($0.output.1 ?? $0.output.0) }
+            case .artist, .functionTags, .artTags:
+                return text.split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+            case .syntax:
+                return [text]
+            }
+        }
+
+        /// Like `/draw \d cards/`.
+        private static func isPattern(_ text: String) -> Bool {
+            text.count > 2 && text.hasPrefix("/") && text.hasSuffix("/")
+        }
+
+        /// The keyboard types curly quotes, which don't mean anything to Scryfall.
+        private static func straightened(_ text: String) -> String {
+            text
                 .replacing(/[“”„]/, with: "\"")
                 .replacing(/[‘’]/, with: "'")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return [] }
-            return switch self {
-            case .rules: Self.phrases(in: text).map { "oracle:\($0)" }
-            case .excludedRules: Self.phrases(in: text).map { "-oracle:\($0)" }
-            case .fullRules: Self.phrases(in: text).map { "fulloracle:\($0)" }
-            case .flavor: Self.phrases(in: text).map { "flavor:\($0)" }
-            case .lore: Self.phrases(in: text).map { "lore:\($0)" }
-            case .artist: [CardFilters.anyOf(Self.items(in: text).map { "artist:\($0)" })]
-            case .functionTags: Self.items(in: text).map { "function:\($0)" }
-            case .artTags: Self.items(in: text).map { "art:\($0)" }
-            // In parentheses, so that an “or” doesn't include the other filters.
-            case .syntax: ["(\(text))"]
-            }
-        }
-
-        /// Each word, or several if they're in quotes. The whole text if it's a regular expression, like `/draw \d cards/`.
-        private static func phrases(in text: String) -> [String] {
-            if text.count > 2, text.hasPrefix("/"), text.hasSuffix("/") {
-                return [text]
-            }
-            return text.matches(of: /"([^"]+)"?|[^\s"]+/).map { match in
-                CardFilters.quoted(match.output.1 ?? match.output.0)
-            }
-        }
-
-        /// The parts between the commas.
-        private static func items(in text: String) -> [String] {
-            text.split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .map(CardFilters.quoted)
         }
     }
 }
@@ -509,7 +514,7 @@ nonisolated extension CardFilters {
     func isActive(_ field: TextField) -> Bool { !field.terms(for: self[field]).isEmpty }
 
     /// Like `2018-06-08`, in the user's time zone because that's what they chose it in.
-    private static func day(of date: Date) -> String {
+    static func day(of date: Date) -> String {
         date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
     }
 

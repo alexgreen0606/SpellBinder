@@ -3,8 +3,8 @@ import SwiftUI
 /// Cards to look through that don't have to be the user's own, like the ones in a set. Each stack stands for a printing.
 struct CardCatalog {
     let printing: (CollectionCardStack) -> ScryfallClient.CardResult?
-    /// Called with the card that was tapped, the image of its front if that has loaded, and what its label says.
-    let onOpen: (ScryfallClient.CardResult, Image?, GradedCardDetails) -> Void
+    /// Called with the card that was tapped, and the image of its front if that has loaded.
+    let onOpen: (ScryfallClient.CardResult, Image?) -> Void
     /// Adds a card to something.
     let onAdd: (ScryfallClient.CardResult) -> Void
 }
@@ -65,7 +65,7 @@ struct CatalogCardGridItem: View {
                 if let selectedQuantity {
                     selectedQuantity.wrappedValue = isSelected ? 0 : 1
                 } else {
-                    catalog.onOpen(printing, image, details)
+                    catalog.onOpen(printing, image)
                 }
             } label: {
                 gradedCard
@@ -83,19 +83,15 @@ struct CatalogCardGridItem: View {
     }
 
     private var gradedCard: some View {
-        GradedCard(
+        LoadingGradedCard(
             details: details,
-            isSelected: selectedQuantity.map { $0.wrappedValue > 0 }
-        ) {
-            CardSidesView(
-                name: printing.printedName,
-                url: printing.images?.normal,
-                back: printing.back,
-                isInSlot: true,
-                onLoad: { image = $0 }
-            )
-        }
-        // Leaves its space empty while the card is on its way to its details.
+            isSelected: selectedQuantity.map { $0.wrappedValue > 0 },
+            name: printing.printedName,
+            url: printing.images?.normal,
+            back: printing.back,
+            onLoad: { image = $0 }
+        )
+        // Leaves its space empty while the card zooms back into it.
         .cardSource(printing.id)
     }
 }

@@ -1,15 +1,48 @@
 import SwiftUI
+import SwiftUIIntrospect
 
-/// A large card in its case, hovering over the dimmed screen. Tapping it turns it around, and pinching shows it up close.
-/// Tapping anywhere else closes it, except on the buttons below the card, which do something else instead.
+/// A large card in its case, hovering over the dimmed screen, with others on either side to swipe to. Tapping it turns it
+/// around, and pinching shows it up close. Tapping anywhere else closes it, except on the buttons below the card, which do
+/// something else instead. They stay where they are while the cards scroll, and are for the one in the center.
 ///
-/// The card zooms out of its place on the presenting screen when the view appears, and back into it on close. So present
-/// this view without an animation and over a clear background.
+/// The card zooms out of its place on the presenting screen when the view appears, and the one that's in the center by then
+/// zooms back into its own on close. So present this view without an animation and over a clear background.
 struct LargeCard: View {
-    let item: LargeCardItem
-    /// The card's image if it has already loaded, so the zoom never starts from a blank card.
-    let image: Image?
-    /// Whether to hide the buttons, because a `CardFlight` is taking over.
+    /// What the scroll view does. Never updates the whole view, because that would drop frames in the middle of a swipe.
+    @Observable
+    fileprivate final class ScrollState {
+        /// The card that's closest to the center, even while scrolling.
+        var centeredID: UUID
+        @ObservationIgnored weak var scrollView: UIScrollView?
+        @ObservationIgnored var isScrolling = false
+        /// What to do once a card is in the center.
+        @ObservationIgnored var pendingAction: (() -> Void)?
+
+        init(centeredID: UUID) {
+            self.centeredID = centeredID
+        }
+    }
+
+    /// The images of the cards near the one in the center, by card ID. Only used when something else needs them, so they
+    /// never update the view.
+    private final class LoadedImages {
+        /// How many cards on each side of the one in the center to keep them for.
+        private static let range = 5
+
+        var fronts: [UUID: Image] = [:]
+        var backs: [UUID: Image] = [:]
+
+        /// Forgets the ones that are far away, because there's no limit to how many cards there are.
+        func keep(near index: Int, of pages: [LargeCardPages.Page]) {
+            let range = max(0, index - Self.range)..<min(pages.count, index + Self.range + 1)
+            let ids = Set(pages[range].map(\.id))
+            fronts = fronts.filter { ids.contains($0.key) }
+            backs = backs.filter { ids.contains($0.key) }
+        }
+    }
+
+    let pages: LargeCardPages
+    /// Whether to hide everything but the card in the center, because a `CardFlight` is taking over.
     let isHandingOver: Bool
     /// Whether the backdrop is here, and not already in that flight.
     let hasBackdrop: Bool
@@ -20,21 +53,25 @@ struct LargeCard: View {
     let actions: LargeCardActions
     /// Called for the actions that open something in place of this view, with what opens it.
     let onReplace: (ExpandedCard, @escaping LargeCardActions.Opener) -> Void
-    /// Finds where the card's case is on the presenting screen, in global coordinates. Only used right before zooming.
-    /// Fades instead if it returns `nil`.
-    let sourceFrame: () -> CGRect?
-    /// Called with whether the presenting screen should hide its copy of the card.
-    let onHideSource: (Bool) -> Void
+    /// Finds where a card's case is on the presenting screen, or would be past its edge, in global coordinates. Only used
+    /// right before zooming. Fades instead if it returns `nil`.
+    let sourceFrame: (UUID) -> CGRect?
+    /// Called with the ID of the card that the presenting screen should hide its copy of, if any. Only hides one while the card
+    /// zooms back into its place.
+    let onHideSource: (UUID?) -> Void
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(FlippedCards.self) private var flippedCards: FlippedCards?
+    /// The card in the center. While scrolling, it's the one that was there before.
+    @State private var currentID: UUID
     /// Where the card zooms from, then where it zooms to.
     @State private var currentFrame: CGRect?
     @State private var isZoomed = false
-    /// The buttons stay hidden while the card zooms.
-    @State private var showsButtons = false
+    /// The buttons and the other cards stay hidden while the one in the center zooms.
+    @State private var showsSurroundings = false
     @State private var isClosing = false
+    @State private var scroll: ScrollState
     /// The card can cover the buttons while it's magnified, so they hide.
     @State private var magnifier = CardMagnifier()
     /// The height of the card's case, which depends on the size of its label's text.
@@ -42,27 +79,31 @@ struct LargeCard: View {
     @State private var windowScene: UIWindowScene?
     @State private var deletion: CollectionDeletion?
     @State private var isConfirmingDeletion = false
-    /// The image of the front, once it has loaded here.
-    @State private var loadedImage: Image?
-    /// The same for the back.
-    @State private var loadedBackImage: Image?
-    /// Whether the card is turned around, if it has the same back as most cards.
-    @State private var showsUsualBack = false
+    @State private var images: LoadedImages
+    /// The cards that are turned around, if they have the same back as most cards.
+    @State private var usualBackIDs: Set<UUID> = []
+    /// How often the user turned a card around.
+    @State private var turnCount = 0
+    /// How often the user changed whether a card is a favorite.
+    @State private var favoriteCount = 0
 
+    /// - Parameters:
+    ///   - firstID: The card to start with.
+    ///   - image: That card's image if it has already loaded, so the zoom never starts from a blank card.
     init(
-        item: LargeCardItem,
+        pages: LargeCardPages,
+        firstID: UUID,
         image: Image?,
         isHandingOver: Bool,
         hasBackdrop: Bool,
         onOpenDetails: ((ExpandedCard) -> Void)?,
         actions: LargeCardActions,
         onReplace: @escaping (ExpandedCard, @escaping LargeCardActions.Opener) -> Void,
-        sourceFrame: @escaping () -> CGRect?,
-        onHideSource: @escaping (Bool) -> Void,
+        sourceFrame: @escaping (UUID) -> CGRect?,
+        onHideSource: @escaping (UUID?) -> Void,
         onClose: @escaping () -> Void
     ) {
-        self.item = item
-        self.image = image
+        self.pages = pages
         self.isHandingOver = isHandingOver
         self.hasBackdrop = hasBackdrop
         self.onOpenDetails = onOpenDetails
@@ -71,10 +112,21 @@ struct LargeCard: View {
         self.sourceFrame = sourceFrame
         self.onHideSource = onHideSource
         self.onClose = onClose
-        _currentFrame = State(initialValue: sourceFrame())
+        let images = LoadedImages()
+        images.fronts[firstID] = image
+        _images = State(initialValue: images)
+        _currentID = State(initialValue: firstID)
+        _scroll = State(initialValue: ScrollState(centeredID: firstID))
+        _currentFrame = State(initialValue: sourceFrame(firstID))
     }
 
-    private var buttonSize: CGFloat { 48 }
+    /// How long the card takes to zoom out of its place.
+    private var zoomDuration: Double { 0.4 }
+
+    /// The space between two cards.
+    private var cardSpacing: CGFloat { 12 }
+
+    private var buttonSize: CGFloat { LargeCardButton.size }
     /// The space between the card and the buttons.
     private var buttonSpacing: CGFloat { 20 }
 
@@ -84,30 +136,44 @@ struct LargeCard: View {
     }
 
     var body: some View {
+        if pages.contains(currentID), let item = pages.item(currentID) {
+            content(for: item)
+        } else {
+            // It was deleted in the meantime, like on another device.
+            Color.clear
+                .onAppear {
+                    onHideSource(nil)
+                    onClose()
+                }
+        }
+    }
+
+    /// - Parameter item: The card in the center.
+    private func content(for item: LargeCardItem) -> some View {
         GeometryReader { geometry in
             let frame = geometry.frame(in: .global)
             // The card stays in the center, so there has to be as much space above it as the buttons need below.
             let hasButtons = onOpenDetails != nil || !actions.isEmpty
             let buttonSpace = hasButtons ? buttonSize + buttonSpacing : 0
             let maxCardHeight = frame.height - 2 * buttonSpace
-            // Leaves some space on each side.
+            // Leaves a sliver of the cards on each side visible.
             let cardWidth = max(1, min(
                 frame.width - 48,
                 LargeGradedCardMetrics.maxWidth(
                     forHeight: maxCardHeight,
-                    labelLineCount: item.details.prices.count
+                    labelLineCount: pages.labelLineCount ?? item.details.prices.count
                 )
             ))
 
-            card(width: cardWidth)
-                .onTapGesture(perform: turnAround)
-                .accessibilityHint("Turns the card around")
-                .accessibilityAction(named: "Close", close)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            cards(width: cardWidth, size: frame.size)
                 .contentShape(.rect)
                 .onTapGesture(perform: close)
                 // Everywhere, so that there's room for both fingers around the card's corners.
-                .magnifyGesture(magnifier, isEnabled: showsButtons && !isClosing && !isHandingOver)
+                .magnifyGesture(
+                    magnifier,
+                    cardID: { [scroll] in scroll.centeredID },
+                    isEnabled: showsSurroundings && !isClosing && !isHandingOver
+                )
                 .scaleEffect(isZoomed ? 1 : (zoomFrame?.width ?? cardWidth) / cardWidth)
                 .offset(isZoomed ? .zero : offset(from: frame))
                 // Stays opaque while zooming, unless there's nowhere to zoom to.
@@ -120,7 +186,7 @@ struct LargeCard: View {
                 width: cardWidth,
                 height: cardHeight
             )
-            if showsButtons, !isClosing, !isHandingOver, !magnifier.isActive {
+            if showsSurroundings, !isClosing, !isHandingOver, !magnifier.isActive {
                 buttons(cardFrame: cardFrame)
                     // Lines up with both edges of the card.
                     .frame(width: cardWidth)
@@ -137,119 +203,266 @@ struct LargeCard: View {
                 .onTapGesture(perform: close)
         }
         .onWindowSceneChange { windowScene = $0 }
-        .sensoryFeedback(.impact(weight: .light), trigger: isTurnedAround) { _, _ in !isClosing }
+        .sensoryFeedback(.impact(weight: .light), trigger: turnCount)
+        .sensoryFeedback(.impact(weight: .light), trigger: favoriteCount)
         // Otherwise each view inside would be modal, and the buttons would hide the card from VoiceOver.
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         .onAppear {
-            hideSource()
-            withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
+            withAnimation(.spring(duration: zoomDuration, bounce: 0.15)) {
                 isZoomed = true
-            } completion: {
-                guard !isClosing else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    showsButtons = true
-                }
+            }
+        }
+        .task {
+            // The animation's completion can come much later, if the first card isn't near the start of a long stack.
+            try? await Task.sleep(for: .seconds(zoomDuration))
+            guard !Task.isCancelled, !isClosing else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                showsSurroundings = true
             }
         }
     }
 
-    private func card(width: CGFloat) -> some View {
-        LargeGradedCard(
+    /// Every card in a row, with the current one in the center.
+    private func cards(width: CGFloat, size: CGSize) -> some View {
+        let cardDistance = width + cardSpacing
+        let index = pages.index(of: currentID) ?? 0
+        return ScrollView(.horizontal) {
+            LazyHStack(spacing: cardSpacing) {
+                ForEach(pages.pages) { page in
+                    // Always a single view, or the stack would have to make all of them to know how many there are.
+                    ZStack {
+                        if let item = pages.item(page.id) {
+                            card(item, id: page.id, width: width)
+                        }
+                    }
+                    // All the same, so that each card's position is known.
+                    .frame(width: width)
+                    .opacity(page.id == currentID || (showsSurroundings && !isHandingOver) ? 1 : 0)
+                    // It covers the others while it's magnified.
+                    .zIndex(page.id == currentID ? 1 : 0)
+                }
+            }
+            .padding(.horizontal, (size.width - width) / 2)
+            .frame(height: size.height)
+        }
+        .scrollTargetBehavior(CenteredCardScrollTargetBehavior(cardDistance: cardDistance))
+        // Not a scroll position with the card's ID, because that's sometimes off by the padding after an update.
+        .defaultScrollAnchor(
+            UnitPoint(x: CGFloat(index) / CGFloat(max(pages.pages.count - 1, 1)), y: 0.5),
+            for: .initialOffset
+        )
+        .scrollIndicators(.hidden)
+        // A single card stays in place.
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .scrollClipDisabled()
+        .scrollDisabled(!showsSurroundings || isClosing || isHandingOver)
+        .introspect(.scrollView, on: .iOS(.v27)) { scrollView in
+            // Another finger wouldn't magnify the card anymore, so it shouldn't scroll either.
+            scrollView.panGestureRecognizer.maximumNumberOfTouches = 1
+            // The usual one takes almost a second to get to the next card.
+            scrollView.decelerationRate = .fast
+            scroll.scrollView = scrollView
+        }
+        .onScrollGeometryChange(for: Int.self) { geometry in
+            Int((geometry.contentOffset.x / cardDistance).rounded())
+        } action: { _, index in
+            // It can bounce past the last one.
+            guard pages.pages.indices.contains(index) else { return }
+            scroll.centeredID = pages.pages[index].id
+        }
+        .onChange(of: index) {
+            // Keeps the card in the center if others appear or disappear before it. After swiping to it, it already is.
+            guard let scrollView = scroll.scrollView, !scroll.isScrolling else { return }
+            let offset = CGFloat(index) * cardDistance
+            if abs(scrollView.contentOffset.x - offset) > 1 {
+                scrollView.contentOffset.x = offset
+            }
+        }
+        .onScrollPhaseChange { _, phase in
+            scroll.isScrolling = phase != .idle
+            switch phase {
+            case .idle: didSettle()
+            // The user would rather keep swiping.
+            case .interacting: scroll.pendingAction = nil
+            default: break
+            }
+        }
+    }
+
+    private func card(_ item: LargeCardItem, id: UUID, width: CGFloat) -> some View {
+        let isCurrent = id == currentID
+        return LargeGradedCard(
             details: item.details,
+            labelLineCount: pages.labelLineCount,
             width: width,
-            smallWidth: zoomFrame?.width,
-            isZoomed: isZoomed,
-            isMagnified: magnifier.isActive
+            smallWidth: isCurrent ? zoomFrame?.width : nil,
+            // The others only fade.
+            isZoomed: isZoomed || !isCurrent,
+            isMagnified: isCurrent && magnifier.isActive
         ) {
             CardSidesView(
                 name: item.name,
                 url: item.url,
                 largeURL: item.largeURL,
                 back: item.back,
-                showsUsualBack: showsUsualBack,
+                showsUsualBack: usualBackIDs.contains(id),
                 preloadsBack: true,
-                placeholder: image,
-                onLoad: { loadedImage = $0 },
-                onBackLoad: { loadedBackImage = $0 }
+                placeholder: images.fronts[id],
+                onLoad: { images.fronts[id] = $0 },
+                onBackLoad: { images.backs[id] = $0 }
             )
-            .magnified(by: magnifier)
+            .magnified(by: magnifier, cardID: id)
         }
         // Any larger, and the label wouldn't fit above the card.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
-            cardHeight = height
+            if id == currentID {
+                cardHeight = height
+            }
+        }
+        .onTapGesture {
+            if id == scroll.centeredID {
+                whenSettled {
+                    turnAround(item)
+                }
+            } else {
+                close()
+            }
+        }
+        .accessibilityHint(isCurrent ? "Turns the card around" : "")
+        .accessibilityAction(named: "Close", close)
+    }
+
+    /// Does something once a card is in the center, which takes a moment after swiping. Right away if it already is.
+    private func whenSettled(_ action: @escaping () -> Void) {
+        if scroll.isScrolling {
+            scroll.pendingAction = action
+        } else {
+            action()
         }
     }
 
-    private var isTurnedAround: Bool {
-        item.back == nil ? showsUsualBack : flippedCards?.contains(item.back) ?? false
+    private func didSettle() {
+        guard !isClosing, !isHandingOver else { return }
+        if currentID != scroll.centeredID {
+            currentID = scroll.centeredID
+        }
+        if let index = pages.index(of: currentID) {
+            images.keep(near: index, of: pages.pages)
+        }
+        let action = scroll.pendingAction
+        scroll.pendingAction = nil
+        action?()
     }
 
     /// Shows the other side. Cards with a picture of their own there stay turned around everywhere, but the rest only do
     /// while they're large.
-    private func turnAround() {
+    private func turnAround(_ item: LargeCardItem) {
         guard isZoomed, !isClosing, !isHandingOver, !magnifier.isActive else { return }
+        turnCount += 1
         withAnimation(.easeInOut(duration: 0.45)) {
             if let back = item.back {
-                flippedCards?.flip(back, image: loadedBackImage)
+                flippedCards?.flip(back, image: images.backs[currentID])
             } else {
-                showsUsualBack.toggle()
+                usualBackIDs.formSymmetricDifference([currentID])
             }
         }
     }
 
-    /// A star, or a chalice in the lists, that's filled while the card is a favorite.
+    /// For the card that's closest to the center, even while scrolling.
     @ViewBuilder
     private var favoriteButton: some View {
-        if let isFavorite = actions.isFavorite?(item.id) {
-            let isOn = isFavorite.wrappedValue
-            button(
-                Text(actions.library.favoriteTitle(isFavorite: isOn)),
-                image: actions.library.favoriteImage(isFavorite: isOn)
-            ) {
+        if let setFavorite = actions.setFavorite {
+            FavoriteButton(scroll: scroll, library: actions.library, isFavorite: pages.isFavorite) { id, isFavorite in
+                // Not whenever it changes, because that also happens when swiping to another card.
+                favoriteCount += 1
                 withAnimation {
-                    isFavorite.wrappedValue.toggle()
+                    setFavorite(id, isFavorite)
                 }
             }
-            .contentTransition(.symbolEffect(.replace))
-            .sensoryFeedback(.impact(weight: .light), trigger: isOn)
         }
     }
 
-    /// The ones for looking at the card on the left, and for changing something on the right.
+    /// The one for looking at the card on the left, and the ones for changing something together on the right.
     private func buttons(cardFrame: CGRect) -> some View {
-        let card = ExpandedCard(
-            item: item,
-            image: loadedImage ?? image,
-            isFlipped: flippedCards?.contains(item.back) ?? false,
-            backImage: loadedBackImage ?? flippedCards?.image(of: item.back),
-            showsUsualBack: showsUsualBack,
-            frame: cardFrame,
-            scene: windowScene
-        )
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             if let onOpenDetails {
                 button("Card Details", systemImage: "info") {
-                    onOpenDetails(card)
+                    whenSettled {
+                        expandedCard(frame: cardFrame).map(onOpenDetails)
+                    }
                 }
+                .glassBackground(in: .circle)
             }
             Spacer()
-            favoriteButton
-            if let deletion = actions.deletion {
-                button("Remove", systemImage: "trash") {
-                    self.deletion = deletion(item.id)
+            if !actions.isEmpty {
+                HStack(spacing: 0) {
+                    deleteButton
+                    favoriteButton
+                    editButton(cardFrame: cardFrame)
+                    addButton(cardFrame: cardFrame)
+                }
+                .glassBackground(in: .capsule)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var deleteButton: some View {
+        if let deletion = actions.deletion {
+            button("Remove", systemImage: "trash") {
+                whenSettled {
+                    self.deletion = deletion(currentID)
                     isConfirmingDeletion = true
                 }
-                .deleteConfirmation(self.deletion, isPresented: $isConfirmingDeletion, onConfirm: delete)
             }
-            if let onEdit = actions.onEdit {
-                button("Edit", systemImage: "pencil") {
-                    onReplace(card, onEdit)
+            .deleteConfirmation(self.deletion, isPresented: $isConfirmingDeletion, onConfirm: delete)
+        }
+    }
+
+    @ViewBuilder
+    private func editButton(cardFrame: CGRect) -> some View {
+        if let onEdit = actions.onEdit {
+            button("Edit", systemImage: "pencil") {
+                whenSettled {
+                    if let card = expandedCard(frame: cardFrame) {
+                        onReplace(card, onEdit)
+                    }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func addButton(cardFrame: CGRect) -> some View {
+        if let onAdd = actions.onAdd {
+            button("Add Card", systemImage: "plus") {
+                whenSettled {
+                    if var card = expandedCard(frame: cardFrame) {
+                        // The sheet has all of the card's variants.
+                        card.landsAsVariant = true
+                        onReplace(card, onAdd)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The card in the center, for something that takes its place.
+    private func expandedCard(frame: CGRect) -> ExpandedCard? {
+        guard !isClosing, !isHandingOver, let item = pages.item(currentID) else { return nil }
+        return ExpandedCard(
+            item: item,
+            image: images.fronts[currentID],
+            isFlipped: flippedCards?.contains(item.back) ?? false,
+            backImage: images.backs[currentID] ?? flippedCards?.image(of: item.back),
+            showsUsualBack: usualBackIDs.contains(currentID),
+            labelLineCount: pages.labelLineCount,
+            frame: frame,
+            scene: windowScene
+        )
     }
 
     private func button(
@@ -257,19 +470,7 @@ struct LargeCard: View {
         systemImage: String,
         action: @escaping () -> Void
     ) -> some View {
-        button(Text(title), image: Image(systemName: systemImage), action: action)
-    }
-
-    private func button(_ title: Text, image: Image, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label { title } icon: { image }
-                .labelStyle(.iconOnly)
-                .font(.title3)
-                .frame(width: buttonSize, height: buttonSize)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassBackground(in: .circle)
+        LargeCardButton(title: Text(title), image: Image(systemName: systemImage), action: action)
     }
 
     private func offset(from frame: CGRect) -> CGSize {
@@ -277,18 +478,14 @@ struct LargeCard: View {
         return CGSize(width: source.midX - frame.midX, height: source.midY - frame.midY)
     }
 
-    private func hideSource() {
-        onHideSource(zoomFrame != nil)
-    }
-
-    /// Fades out the card. The presenting screen keeps an empty space for it until it's deleted.
+    /// Fades out the card. The presenting screen has an empty space for it until it's deleted.
     private func delete(_ deletion: CollectionDeletion) {
         guard !isClosing else { return }
         isClosing = true
         currentFrame = nil
-        onHideSource(true)
+        onHideSource(currentID)
         withAnimation(.easeOut(duration: 0.25)) {
-            showsButtons = false
+            showsSurroundings = false
             isZoomed = false
         } completion: {
             onClose()
@@ -297,21 +494,111 @@ struct LargeCard: View {
     }
 
     private func close() {
-        guard !isClosing else { return }
-        currentFrame = sourceFrame()
-        hideSource()
+        whenSettled(zoomBack)
+    }
+
+    /// The card's place can be past the edge of the screen, if the user has swiped far enough.
+    private func zoomBack() {
+        guard !isClosing, !isHandingOver else { return }
+        currentFrame = sourceFrame(currentID)
+        onHideSource(zoomFrame == nil ? nil : currentID)
         withAnimation(.easeOut(duration: 0.1)) {
             isClosing = true
-            showsButtons = false
+            showsSurroundings = false
         }
         withAnimation(.smooth(duration: 0.35)) {
             isZoomed = false
-            showsUsualBack = false
+            usualBackIDs = []
         } completion: {
-            onHideSource(false)
+            onHideSource(nil)
             onClose()
         }
     }
+}
+
+/// A star, or a chalice in the lists, that's filled while the card is a favorite. On its own, so that only this updates while
+/// scrolling.
+private struct FavoriteButton: View {
+    let scroll: LargeCard.ScrollState
+    let library: CardLibrary
+    let isFavorite: (UUID) -> Bool
+    let onChange: (UUID, Bool) -> Void
+
+    var body: some View {
+        let id = scroll.centeredID
+        let isOn = isFavorite(id)
+        LargeCardButton(
+            title: Text(library.favoriteTitle(isFavorite: isOn)),
+            image: library.favoriteImage(isFavorite: isOn)
+        ) {
+            onChange(id, !isOn)
+        }
+        .contentTransition(.symbolEffect(.replace))
+    }
+}
+
+/// A button below a large card, without its glass.
+private struct LargeCardButton: View {
+    static let size: CGFloat = 48
+
+    let title: Text
+    let image: Image
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label { title } icon: { image }
+                .labelStyle(.iconOnly)
+                .font(.title3)
+                .frame(width: Self.size, height: Self.size)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Stops with a card in the center, in a stack with enough padding to center the first and the last one.
+///
+/// Like `viewAligned`, which would line up the cards with the edge of the padding instead.
+private struct CenteredCardScrollTargetBehavior: ScrollTargetBehavior {
+    /// From one card's center to the next.
+    let cardDistance: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        var index = (target.rect.minX / cardDistance).rounded()
+        // Each swipe only goes to the next card, unless there's space for several on screen.
+        if context.velocity.dx != 0, context.horizontalSizeClass == .compact {
+            let startIndex = (context.originalTarget.rect.minX / cardDistance).rounded()
+            index = min(max(index, startIndex - 1), startIndex + 1)
+        }
+        target.rect.origin.x = index * cardDistance
+    }
+}
+
+/// The cards that the user can swipe through while one of them is large.
+struct LargeCardPages {
+    struct Page: Identifiable {
+        /// The card's ID.
+        let id: UUID
+        /// Which column of a grid the card is in, starting with 0. `nil` if all of them are in a single row instead.
+        var column: Int?
+    }
+
+    /// In the same order as on the presenting screen.
+    let pages: [Page]
+    /// The most prices that any of them has, if that's not the same for all of them. They all get that much room, so that
+    /// they're equally tall.
+    var labelLineCount: Int?
+    /// Whether a card is a favorite. Called in the middle of a swipe, so this has to be fast.
+    var isFavorite: (UUID) -> Bool = { _ in false }
+    /// Finds a card by its ID. Returns `nil` if it's gone. Only called for the cards near the one in the center.
+    let item: (UUID) -> LargeCardItem?
+
+    func index(of cardID: UUID) -> Int? {
+        pages.firstIndex { $0.id == cardID }
+    }
+
+    func contains(_ cardID: UUID) -> Bool { index(of: cardID) != nil }
 }
 
 /// What there are buttons for below a large card, besides its details. There's none for the ones that are `nil`.
@@ -321,15 +608,16 @@ struct LargeCardActions {
 
     /// Decides what favorites are called.
     var library = CardLibrary.collection
-    /// Whether the card with an ID is a favorite, which its button toggles.
-    var isFavorite: ((UUID) -> Binding<Bool>)?
+    /// Makes the card with an ID a favorite, or not.
+    var setFavorite: ((UUID, Bool) -> Void)?
     var onEdit: Opener?
+    var onAdd: Opener?
     /// What to delete for the card with an ID, and what to ask before that.
     var deletion: ((UUID) -> CollectionDeletion?)?
     /// Called once the user has confirmed that and the large card is gone.
     var onDelete: (CollectionDeletion) -> Void = { _ in }
 
-    var isEmpty: Bool { isFavorite == nil && onEdit == nil && deletion == nil }
+    var isEmpty: Bool { setFavorite == nil && onEdit == nil && onAdd == nil && deletion == nil }
 }
 
 /// Dims the screen behind a large card.
@@ -355,6 +643,8 @@ struct ExpandedCard: Identifiable {
     var showsUsualBack = false
     /// Whether it stands for its variant in the place where it's going, and not for a copy.
     var landsAsVariant = false
+    /// The same as for a `LargeGradedCard`.
+    var labelLineCount: Int?
     /// The frame of the card's case in global coordinates, or of the card itself if it isn't in one.
     let frame: CGRect
     /// The scene that the card is in.

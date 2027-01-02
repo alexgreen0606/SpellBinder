@@ -11,7 +11,7 @@ enum CardFilterItem: Hashable {
 
 struct CardFilterSection: Hashable {
     let title: String
-    let items: [CardFilterItem]
+    private(set) var items: [CardFilterItem]
     var footer: String?
 
     init(_ title: LocalizedStringResource, _ items: [CardFilterItem], footer: LocalizedStringResource? = nil) {
@@ -24,12 +24,35 @@ struct CardFilterSection: Hashable {
     init(_ field: CardFilters.ChoiceField) {
         self.init(field.title, [.choice(field)])
     }
+
+    /// Only with the items that `scope` has, or `nil` if there are none.
+    fileprivate func limited(to scope: CardFilterScope) -> CardFilterSection? {
+        var section = self
+        section.items = items.filter(scope.includes)
+        return section.items.isEmpty ? nil : section
+    }
 }
 
 /// A page of the filter panel, with filters that go together.
 enum CardFilterPage: CaseIterable {
-    case mana, types, text, stats, formats, sets, reprints, prices, art, frames, availability, properties, lands, tags
-    case syntax
+    case mana, types, text, stats, formats, sets, prices, frames
+    // Not needed as often.
+    case art, reprints, availability, properties, lands, tags, syntax
+
+    /// The pages that have any filters in a scope. The ones that aren't `isAdvanced` go first.
+    static func pages(in scope: CardFilterScope, isAdvanced: Bool) -> [CardFilterPage] {
+        allCases.filter { page in
+            page.isAdvanced == isAdvanced
+                && !(page.sections(in: scope) + page.advancedSections(in: scope)).isEmpty
+        }
+    }
+
+    private var isAdvanced: Bool {
+        switch self {
+        case .mana, .types, .text, .stats, .formats, .sets, .prices, .frames: false
+        case .art, .reprints, .availability, .properties, .lands, .tags, .syntax: true
+        }
+    }
 
     var title: LocalizedStringResource {
         switch self {
@@ -39,10 +62,10 @@ enum CardFilterPage: CaseIterable {
         case .stats: "Stats"
         case .formats: "Formats"
         case .sets: "Sets & Rarity"
-        case .reprints: "Reprints"
         case .prices: "Price & Popularity"
-        case .art: "Art & Flavor"
         case .frames: "Frame & Finish"
+        case .art: "Art & Flavor"
+        case .reprints: "Reprints"
         case .availability: "Games, Languages & Promos"
         case .properties: "Properties"
         case .lands: "Land Cycles"
@@ -59,10 +82,10 @@ enum CardFilterPage: CaseIterable {
         case .stats: "shield"
         case .formats: "checkmark.seal"
         case .sets: "square.stack"
-        case .reprints: "arrow.trianglehead.2.clockwise.rotate.90"
         case .prices: "dollarsign.circle"
-        case .art: "paintpalette"
         case .frames: "sparkles.rectangle.stack"
+        case .art: "paintpalette"
+        case .reprints: "arrow.trianglehead.2.clockwise.rotate.90"
         case .availability: "globe"
         case .properties: "list.bullet"
         case .lands: "mountain.2"
@@ -71,17 +94,23 @@ enum CardFilterPage: CaseIterable {
         }
     }
 
-    var sections: [CardFilterSection] {
+    func sections(in scope: CardFilterScope) -> [CardFilterSection] {
+        sections.compactMap { $0.limited(to: scope) }
+    }
+
+    /// The ones that aren't needed as often, which go below the others and can be collapsed.
+    func advancedSections(in scope: CardFilterScope) -> [CardFilterSection] {
+        advancedSections.compactMap { $0.limited(to: scope) }
+    }
+
+    private var sections: [CardFilterSection] {
         switch self {
         case .mana:
             [
                 CardFilterSection("Color", [.color(.color), .number(.colorCount)]),
                 CardFilterSection("Color Identity", [.color(.identity), .number(.identityCount)]),
                 CardFilterSection("Mana Cost", [.manaCost]),
-                CardFilterSection("Mana Value", [.number(.manaValue), .choice(.manaValueParity)]),
-                CardFilterSection("Produces Mana", [.color(.produced)]),
-                CardFilterSection("Devotion", [.devotion]),
-                CardFilterSection(.manaKind),
+                CardFilterSection("Mana Value", [.number(.manaValue)]),
             ]
         case .types:
             [
@@ -93,65 +122,48 @@ enum CardFilterPage: CaseIterable {
             [
                 CardFilterSection(
                     "Rules Text",
-                    [.text(.rules), .text(.excludedRules), .text(.fullRules)],
+                    [.text(.rules), .text(.excludedRules)],
                     footer: "Use quotes to find an exact phrase, and ~ for the card’s own name."
                 ),
                 CardFilterSection("Keywords", [.choice(.keyword)]),
             ]
         case .stats:
-            [
-                CardFilterSection("Stats", [
-                    .number(.power), .number(.toughness), .number(.powerAndToughness), .number(.loyalty),
-                    .number(.manaValue),
-                ]),
-                CardFilterSection("Compare", [.statComparison]),
-            ]
+            [CardFilterSection("Stats", [.number(.power), .number(.toughness), .number(.loyalty)])]
         case .formats:
-            [
-                CardFilterSection(.legal),
-                CardFilterSection(.deckRole),
-                CardFilterSection(.banned),
-                CardFilterSection(.restricted),
-            ]
+            [CardFilterSection(.legal), CardFilterSection(.deckRole)]
         case .sets:
             [
                 CardFilterSection(.rarity),
-                CardFilterSection("Sets", [.choice(.set), .choice(.block), .number(.collectorNumber)]),
+                CardFilterSection("Sets", [.choice(.set), .number(.collectorNumber)]),
                 CardFilterSection("Released", [.number(.year), .releaseDates]),
-                CardFilterSection(.setType),
-                CardFilterSection(.cube),
-            ]
-        case .reprints:
-            [
-                CardFilterSection("How Often It Was Printed", [
-                    .number(.printCount), .number(.setCount), .number(.paperPrintCount), .number(.paperSetCount),
-                ]),
-                CardFilterSection("Other Printings", [.choice(.printedInSet)]),
-                CardFilterSection(.printedInRarity),
-                CardFilterSection(.printedInGame),
-                CardFilterSection(.printedInLanguage),
-                CardFilterSection(.new),
             ]
         case .prices:
             [
-                CardFilterSection("Price", [.number(.usd), .number(.usdFoil), .number(.eur), .number(.tix)]),
-                CardFilterSection(.cheapest),
+                CardFilterSection("Price", [.number(.usd), .number(.usdFoil)]),
                 CardFilterSection(
                     "Popularity Rank",
                     [.number(.commanderRank)],
                     footer: "The most popular card is number 1."
                 ),
             ]
+        case .frames:
+            [.finish, .foilStyle, .border, .frame, .frameEffect].map { CardFilterSection($0) }
         case .art:
             [
                 CardFilterSection("Artist", [.text(.artist)], footer: "Use commas to find any of several artists."),
                 CardFilterSection("Flavor", [.text(.flavor), .text(.lore)]),
                 CardFilterSection(.artwork),
                 CardFilterSection("Watermark", [.choice(.watermark)]),
-                CardFilterSection("Number Of", [.number(.artistCount), .number(.illustrationCount)]),
             ]
-        case .frames:
-            [.finish, .foilStyle, .border, .frame, .frameEffect, .stamp].map { CardFilterSection($0) }
+        case .reprints:
+            [
+                CardFilterSection("How Often It Was Printed", [.number(.printCount)]),
+                CardFilterSection("Other Printings", [.choice(.printedInSet)]),
+                CardFilterSection(.printedInRarity),
+                CardFilterSection(.printedInGame),
+                CardFilterSection(.printedInLanguage),
+                CardFilterSection(.new),
+            ]
         case .availability:
             [.game, .language, .promo].map { CardFilterSection($0) }
         case .properties:
@@ -182,18 +194,46 @@ enum CardFilterPage: CaseIterable {
         }
     }
 
-    fileprivate var items: [CardFilterItem] { sections.flatMap(\.items) }
+    private var advancedSections: [CardFilterSection] {
+        switch self {
+        case .mana:
+            [
+                CardFilterSection("Produces Mana", [.color(.produced)]),
+                CardFilterSection("Devotion", [.devotion]),
+                CardFilterSection(.manaKind),
+                CardFilterSection(.manaValueParity),
+            ]
+        case .text:
+            [CardFilterSection("Rules Text With Reminders", [.text(.fullRules)])]
+        case .stats:
+            [
+                CardFilterSection("Total", [.number(.powerAndToughness)]),
+                CardFilterSection("Compare", [.statComparison]),
+            ]
+        case .formats:
+            [CardFilterSection(.banned), CardFilterSection(.restricted)]
+        case .sets:
+            [
+                CardFilterSection(.setType),
+                CardFilterSection("Block", [.choice(.block)]),
+                CardFilterSection(.cube),
+            ]
+        case .prices:
+            [CardFilterSection("Other Currencies", [.number(.eur), .number(.tix)])]
+        case .types, .frames, .art, .reprints, .availability, .properties, .lands, .tags, .syntax: []
+        }
+    }
+
+    /// Every filter that's on any of the pages.
+    fileprivate static let allItems = Set(allCases.flatMap { $0.sections + $0.advancedSections }.flatMap(\.items))
 }
 
 extension CardFilters {
-    /// How many filters do something. The ones that are on several pages only count once.
-    var activeCount: Int { activeCount(of: Set(CardFilterPage.allCases.flatMap(\.items))) }
+    /// How many filters do something.
+    var activeCount: Int { CardFilterPage.allItems.count(where: isActive) }
 
-    func activeCount(on page: CardFilterPage) -> Int { activeCount(of: Set(page.items)) }
-
-    private func activeCount(of items: Set<CardFilterItem>) -> Int {
-        items.count(where: isActive)
-    }
+    /// Only counts the ones in some sections. One that's in several of them only counts once.
+    func activeCount(in sections: [CardFilterSection]) -> Int { Set(sections.flatMap(\.items)).count(where: isActive) }
 
     private func isActive(_ item: CardFilterItem) -> Bool {
         switch item {
@@ -226,11 +266,6 @@ extension CardFilters.NumberField {
         case .collectorNumber: "Card Number"
         case .year: "Year"
         case .printCount: "Printings"
-        case .setCount: "Sets"
-        case .paperPrintCount: "Paper Printings"
-        case .paperSetCount: "Paper Sets"
-        case .artistCount: "Artists"
-        case .illustrationCount: "Illustrations"
         case .commanderRank: "Commander"
         }
     }

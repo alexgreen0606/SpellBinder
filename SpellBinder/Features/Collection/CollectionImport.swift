@@ -94,6 +94,7 @@ struct CollectionImport {
             FetchDescriptor(predicate: CollectionNode.isDirectly(at: destination))
         )
         let node = add(root, to: destination, below: (siblings ?? []).inManualOrder(), in: context)
+        CollectionCard.shareFavorites(in: destination.library, context: context)
         // Autosaving can take a while. If this fails, it still tries again.
         try? context.save()
         return node

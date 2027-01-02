@@ -32,9 +32,14 @@ struct CardGridItem: View {
                 if startsWithoutCase {
                     cardMovingIntoCase(label)
                 } else {
-                    GradedCard(details: label) {
-                        sides
-                    }
+                    LoadingGradedCard(
+                        details: label,
+                        name: card.printedName,
+                        url: card.images?.normal,
+                        back: card.back,
+                        placeholder: placeholder,
+                        onLoad: didLoad
+                    )
                 }
             } else {
                 sides
@@ -85,10 +90,12 @@ struct CardGridItem: View {
             back: card.back,
             placeholder: placeholder,
             isInSlot: true,
-            onLoad: { newImage in
-                image = newImage
-                onLoad(newImage)
-            }
+            onLoad: didLoad
         )
+    }
+
+    private func didLoad(_ newImage: Image) {
+        image = newImage
+        onLoad(newImage)
     }
 }

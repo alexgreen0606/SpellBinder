@@ -58,9 +58,11 @@ struct CardChoiceFilter: View {
     let field: CardFilters.ChoiceField
     @Binding var filters: CardFilters
 
+    @Environment(\.cardFilterScope) private var scope
+
     var body: some View {
         FlowLayout(spacing: 8) {
-            ForEach(field.options) { option in
+            ForEach(scope.options(of: field)) { option in
                 chip(for: option)
             }
         }

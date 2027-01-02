@@ -7,6 +7,9 @@ import SwiftUI
 /// Tapping a node opens it, dragging one moves it among the others, and swiping one deletes it. Tapping a card
 /// shows it large.
 /// While selecting, tapping either one selects it instead.
+///
+/// While there are filters, it only shows the cards that match them, and the nodes with such a card anywhere inside.
+/// While the user is searching, it shows the nodes and cards with matching names instead, no matter how far inside they are.
 struct CollectionNodeList: View {
     private struct Selection: Equatable {
         var nodeIDs: Set<CollectionNode.ID> = []
@@ -21,15 +24,24 @@ struct CollectionNodeList: View {
     /// How to sort the cards here. The nodes are always in the user's own order.
     @Binding var sorting: CardSorting
     @Binding var grouping: CardGrouping
+    @Binding var filters: CardFilters
+    @Binding var searchText: String
+    /// `nil` if the user isn't searching.
+    private let search: NameQuery?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(CollectionNavigator.self) private var navigator
     @Environment(CardPrices.self) private var prices
-    @Query private var nodes: [CollectionNode]
+    @Query private var allNodes: [CollectionNode]
     /// Only sorted as far as `sorting.descriptors` can.
-    @Query private var cards: [CollectionCard]
-    /// Saved whenever it changes. Not in `@AppStorage`, because that wouldn't animate.
-    @State private var collapsedGroups: CollapsedCardGroups
+    @Query private var allCards: [CollectionCard]
+    /// Every card in the library while the user is searching, in the same order.
+    @Query private var libraryCards: [CollectionCard]
+    @FocusState private var isSearchFocused: Bool
+    @State private var scroller = ListScroller()
+    /// The ones while browsing are saved whenever they change. Not in `@AppStorage`, because that wouldn't animate.
+    @State private var pageCollapsedGroups: PageCollapsedGroups
+    @State private var visibleGroup = VisibleCardGroup()
     @State private var cardPresenter = CardPresenter()
     @State private var favoritePresenter = CardPresenter()
     @State private var keptFavorites = KeptFavorites()
@@ -44,45 +56,106 @@ struct CollectionNodeList: View {
     /// The items to choose a new place for, while the sheet for that is open.
     @State private var transferredItems: CollectionItems?
 
-    init(place: CardPlace, sorting: Binding<CardSorting>, grouping: Binding<CardGrouping>) {
+    init(
+        place: CardPlace,
+        sorting: Binding<CardSorting>,
+        grouping: Binding<CardGrouping>,
+        filters: Binding<CardFilters>,
+        searchText: Binding<String>
+    ) {
+        let search = NameQuery(searchText.wrappedValue)
+        let descriptors = sorting.wrappedValue.descriptors
         self.place = place
         _sorting = sorting
         _grouping = grouping
-        _collapsedGroups = State(initialValue: CollapsedCardGroups(savedFor: place))
-        _nodes = Query(filter: CollectionNode.isDirectly(at: place))
-        _cards = Query(filter: CollectionCard.isDirectly(at: place), sort: sorting.wrappedValue.descriptors)
+        _pageCollapsedGroups = State(initialValue: PageCollapsedGroups(browsing: CollapsedCardGroups(savedFor: place)))
+        _filters = filters
+        _searchText = searchText
+        self.search = search
+        _allNodes = Query(filter: CollectionNode.isDirectly(at: place))
+        _allCards = Query(filter: CollectionCard.isDirectly(at: place), sort: descriptors)
+        _libraryCards = Query(
+            filter: search == nil ? .false : CollectionCard.isAnywhere(in: place.library),
+            sort: descriptors
+        )
+    }
+
+    private var isFiltered: Bool { filters.activeCount > 0 }
+    private var isSearching: Bool { search != nil }
+
+    private var collapsedGroups: CollapsedCardGroups { pageCollapsedGroups[isSearching: isSearching] }
+
+    /// The ones to show, in order. Goes through every card inside them if there are filters, so don't read this more often than
+    /// necessary.
+    private var nodes: [CollectionNode] {
+        var nodes = allNodes.inManualOrder()
+        if let search {
+            nodes = nodes.withDescendants.filter { search.matches($0.name) }
+        }
+        guard isFiltered else { return nodes }
+        let matcher = CardFilterMatcher(filters)
+        return nodes.filter { node in
+            node.containsCard { matcher.matches(prices.filterable($0)) }
+        }
+    }
+
+    /// The same for the cards.
+    private var cards: [CollectionCard] {
+        let cards = search.map(foundCards) ?? allCards
+        guard isFiltered else { return cards }
+        let matcher = CardFilterMatcher(filters)
+        return cards.filter { matcher.matches(prices.filterable($0)) }
+    }
+
+    /// The cards with matching names, here or further inside.
+    private func foundCards(for search: NameQuery) -> [CollectionCard] {
+        let cards = libraryCards.filter(search.matches)
+        // Everything in the library is somewhere inside its top level.
+        guard let parent, !cards.isEmpty else { return cards }
+        let nodes = Set([parent].withDescendants)
+        return cards.filter { $0.container.map(nodes.contains) ?? false }
+    }
+
+    /// Whether some cards may only be left out because not everything about them has loaded yet.
+    private var isMissingTraits: Bool {
+        allCards.contains(where: prices.isMissingTraits)
+            || allNodes.contains { $0.containsCard(where: prices.isMissingTraits) }
     }
 
     /// `nil` for the top level.
     private var parent: CollectionNode? { place.node }
 
     var body: some View {
-        let sortedNodes = nodes.inManualOrder()
+        let nodes = nodes
+        let cards = cards
         let groups = grouping.groups(of: sorting.stacks(of: cards, prices: prices), sorting: sorting)
         let revealedRow = revealedRow(in: groups)
         ScrollViewReader { reader in
             // Has no selection otherwise, because a node's row would stay highlighted after going back.
             List(selection: isSelecting ? $selection.nodeIDs : nil) {
-                if parent == nil {
+                // They would also be among the results.
+                if parent == nil, !isSearching {
                     // Its cards can be from anywhere in the library, so they can't be selected here.
                     FavoritesSection(
                         library: place.library,
                         presenter: favoritePresenter,
-                        keptFavorites: keptFavorites
+                        keptFavorites: keptFavorites,
+                        filters: filters
                     )
                         .selectionDisabled()
                         .disabled(isSelecting)
                 }
-                if !sortedNodes.isEmpty {
+                if !nodes.isEmpty {
                     Section {
-                        ForEach(sortedNodes) { node in
+                        ForEach(nodes) { node in
                             NavigationLink(value: node) {
-                                CollectionNodeRow(node: node, listFrame: frame)
+                                CollectionNodeRow(node: node, filters: filters, listFrame: frame)
                             }
                         }
-                        // Hides the drag handles that rows would have while selecting.
-                        .onMove(perform: isSelecting ? nil : { source, destination in
-                            sortedNodes.move(from: source, to: destination)
+                        // Hides the drag handles that rows would have while selecting. There's no telling where a node should go
+                        // among the ones that the filters hide, and search results can be from different places.
+                        .onMove(perform: isSelecting || isFiltered || isSearching ? nil : { source, destination in
+                            nodes.move(from: source, to: destination)
                             try? modelContext.save()
                         })
                     } header: {
@@ -101,7 +174,7 @@ struct CollectionNodeList: View {
                     let isBelowHeader = group.name == nil && nodes.isEmpty
                     CardGroupSection(
                         group: group,
-                        collapsedGroups: $collapsedGroups,
+                        collapsedGroups: $pageCollapsedGroups[isSearching: isSearching],
                         selection: isSelecting ? $selection.cardQuantities : nil,
                         // Only the top level has a header.
                         isAtTop: isBelowHeader && parent != nil
@@ -112,9 +185,14 @@ struct CollectionNodeList: View {
                     }
                 }
             }
+            // An empty list would be white otherwise.
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .environment(\.editMode, .constant(isSelecting ? .active : .inactive))
-            // The first section goes just below the toolbar, as far away as search results are.
-            .contentMargins(.top, CardGrid.topMargin, for: .scrollContent)
+            .belowCollapsingHeader()
+            .scrollDismissesKeyboard(.immediately)
+            .listScroller(scroller)
+            .tracksVisibleGroup(visibleGroup, among: groups)
             .onGeometryChange(for: CGRect.self) { geometry in
                 let frame = geometry.frame(in: .global)
                 let insets = geometry.safeAreaInsets
@@ -130,39 +208,95 @@ struct CollectionNodeList: View {
             .task(id: revealedRow) {
                 await reveal(revealedRow, in: groups, with: reader)
             }
-            .onChange(of: sorting) {
-                Task {
-                    await reader.scrollToFirstCard(of: groups)
-                }
+            .task(id: navigator.revealedID) {
+                await showRevealedCard()
             }
+            .onChange(of: searchText) {
+                pageCollapsedGroups.didChangeSearch()
+                scroller.scrollToTop()
+            }
+            .onChange(of: filters, scroller.scrollToTopAfterUpdate)
+            .onChange(of: sorting, scroller.scrollToTopAfterUpdate)
             .onChange(of: grouping) {
-                Task {
-                    await reader.scrollToFirstCard(of: groups)
-                }
+                pageCollapsedGroups.didChangeGrouping()
+                scroller.scrollToTopAfterUpdate()
             }
         }
         .collectionLargeCard(cardPresenter, library: place.library) {
-            groups.flatMap(\.stacks)
+            groups.filter { !collapsedGroups.contains($0) }
         }
         .background {
             if parent == nil {
                 LargeFavoriteCard(
                     library: place.library,
                     presenter: favoritePresenter,
-                    keptFavorites: keptFavorites
+                    keptFavorites: keptFavorites,
+                    filters: filters
                 )
             }
         }
         .overlay {
-            if isEmpty {
+            if isSearching {
+                if nodes.isEmpty, groups.isEmpty {
+                    ContentUnavailableView(
+                        "No Results for “\(searchText)”",
+                        systemImage: "magnifyingglass",
+                        description: isFiltered ? Text(NoMatchingCardsView.hint) : nil
+                    )
+                }
+            } else if isFiltered {
+                if nodes.isEmpty, groups.isEmpty {
+                    NoMatchingCardsView(isMissingDetails: isMissingTraits)
+                }
+            } else if isEmpty {
                 ContentUnavailableView(
                     "No Cards Yet",
                     systemImage: place.systemImage
                 )
             }
         }
+        .collapsingHeader(activeCount: filters.activeCount + (isSearching ? 1 : 0)) {
+            CollectionContentsChip(
+                nodes: nodes,
+                cards: cards,
+                isSearching: isSearching,
+                filters: filters,
+                visibleGroup: visibleGroup
+            ) { id in
+                collapsedGroups.contains(id)
+                    ? nil
+                    : groups.first { $0.id == id }?.summary(
+                        selection: isSelecting ? selection.cardQuantities : nil,
+                        prices: prices
+                    )
+            } onTapGroup: { id in
+                visibleGroup.scrollList(to: id, among: groups)
+            }
+        } header: {
+            VStack(alignment: .leading, spacing: 8) {
+                PageSearchBar(
+                    // The name of a library isn't one that the user chose.
+                    name: parent?.name ?? String(localized: place.library.name).localizedLowercase,
+                    text: $searchText,
+                    isFocused: $isSearchFocused,
+                    // The selection would lose whatever another search doesn't find.
+                    isLocked: isSelecting
+                )
+                CollectionViewChips(
+                    sorting: $sorting,
+                    grouping: $grouping,
+                    filters: $filters.animation(),
+                    scope: .owned,
+                    onOpen: { isSearchFocused = false }
+                )
+                // The selection would lose whatever other filters hide.
+                .disabled(isSelecting)
+            }
+        } button: {
+            CollapsedViewChips()
+        }
         .sheet(item: $transferredItems) { items in
-            TransferView(items: items, from: place) {
+            TransferView(items: items, from: items.place ?? place) {
                 isSelecting = false
             }
         }
@@ -175,8 +309,14 @@ struct CollectionNodeList: View {
                 toolbar
             }
         }
-        .onChange(of: collapsedGroups) {
-            collapsedGroups.save(for: place)
+        .onChange(of: pageCollapsedGroups.browsing) {
+            pageCollapsedGroups.browsing.save(for: place)
+        }
+        .onChange(of: isInFront) {
+            // Otherwise the keyboard would come back along with the page.
+            if !isInFront {
+                isSearchFocused = false
+            }
         }
         .onChange(of: isSelecting) {
             if !isSelecting {
@@ -187,22 +327,25 @@ struct CollectionNodeList: View {
         .sensoryFeedback(.impact(weight: .light), trigger: selection) { _, _ in isSelecting }
     }
 
+    /// Whether the user can use the whole page, including its search bar.
+    private var isInFront: Bool {
+        navigator.isOpen(place) && navigator.sheet == nil && navigator.scan == nil
+            && cardPresenter.presentation == nil && !isSelecting && !isExporting
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if place == CardPlace(topLevelOf: .collection) {
             ToolbarItem(placement: .topBarLeading) {
-                Button("Settings", systemImage: "gearshape") {
+                Button("Settings", systemImage: "person") {
                     // TODO: Open the settings.
                 }
             }
         }
         ToolbarItem(placement: .primaryAction) {
-            CollectionViewMenu(sorting: $sorting, grouping: $grouping)
-        }
-        ToolbarItem(placement: .primaryAction) {
             optionsMenu
         }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
+        // In the same pill.
         ToolbarItem(placement: .primaryAction) {
             addMenu
         }
@@ -248,11 +391,16 @@ struct CollectionNodeList: View {
         }
     }
 
+    /// Leaves out what's inside a selected node, because that goes wherever the node does.
     private var selectedItems: CollectionItems {
-        CollectionItems(
-            nodes: nodes.filter { selection.nodeIDs.contains($0.id) },
+        func isInSelectedNode(_ place: CardPlace) -> Bool {
+            isSearching && place.path.contains { selection.nodeIDs.contains($0.id) }
+        }
+        return CollectionItems(
+            nodes: nodes.filter { selection.nodeIDs.contains($0.id) && !isInSelectedNode($0.place) },
             copies: cards.compactMap { card in
-                selection.cardQuantities[card.id].map {
+                guard !isInSelectedNode(card.place) else { return nil }
+                return selection.cardQuantities[card.id].map {
                     CollectionItems.Copies(card: card, quantity: $0)
                 }
             }
@@ -262,7 +410,10 @@ struct CollectionNodeList: View {
     /// Whether there's anywhere else to put the selection. Cards can always go to the other library, and something
     /// inside a node can go to the top level, but a node at the top level needs one that isn't selected too.
     private var canTransfer: Bool {
-        selection.nodeIDs.isEmpty || parent != nil || nodes.contains { !selection.nodeIDs.contains($0.id) }
+        selection.nodeIDs.isEmpty
+            || parent != nil
+            || nodes.contains { selection.nodeIDs.contains($0.id) && $0.parent != nil }
+            || allNodes.contains { !selection.nodeIDs.contains($0.id) }
     }
 
     /// Goes above the first section. The top level needs it because it has no navigation title.
@@ -281,7 +432,8 @@ struct CollectionNodeList: View {
             .listRowInsets(.leading, 0)
     }
 
-    private var isEmpty: Bool { nodes.isEmpty && cards.isEmpty }
+    /// Whether there's nothing here, even without filters.
+    private var isEmpty: Bool { allNodes.isEmpty && allCards.isEmpty }
 
     /// Every node, and every copy of every card.
     private var everything: Selection {
@@ -299,9 +451,36 @@ struct CollectionNodeList: View {
             }
     }
 
+    /// Makes sure that a card that the user wants to see isn't left out by the search or the filters. Doesn't look for it if it only
+    /// matters where it is on screen.
+    private func showRevealedCard() async {
+        guard let id = navigator.revealedID, navigator.isOpen(place) else { return }
+        if !isSearching {
+            guard navigator.revealedPlace == place else {
+                // It's further inside, where only a search would find it.
+                navigator.didReveal()
+                return
+            }
+            guard isFiltered else { return }
+        }
+        // A card that was just added or changed takes a moment to get here.
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled, navigator.revealedID == id, !cards.contains(where: { $0.uuid == id }) else { return }
+        if navigator.scrollsToRevealed {
+            searchText = ""
+            let card = allCards.first { $0.uuid == id }
+            if isFiltered, card.map({ CardFilterMatcher(filters).matches(prices.filterable($0)) }) != true {
+                filters = CardFilters()
+            }
+        } else {
+            navigator.didReveal()
+        }
+    }
+
     /// The row with the card that this list should find, if it has it.
     private func revealedRow(in groups: [CardGroup]) -> CardGridRowID? {
-        guard let id = navigator.revealedID else { return nil }
+        // The results of a search on a page behind this one can have it too.
+        guard let id = navigator.revealedID, navigator.isOpen(place) else { return nil }
         for group in groups {
             if let index = group.stacks.firstIndex(where: { $0.copies.contains { $0.uuid == id } }) {
                 return .cards(groupID: group.id, start: index - index % CollectionCardGridRow.columnCount)
@@ -316,7 +495,7 @@ struct CollectionNodeList: View {
         if scrolls, case .cards(let groupID, _) = row,
            let group = groups.first(where: { $0.id == groupID }),
            collapsedGroups.contains(group) {
-            collapsedGroups.toggle(group)
+            pageCollapsedGroups[isSearching: isSearching].toggle(group)
         }
         // The list can only scroll once it has the row.
         try? await Task.sleep(for: .milliseconds(50))
@@ -364,10 +543,11 @@ struct CollectionNodeList: View {
                 }
             }
             Button("Export", systemImage: "square.and.arrow.up") {
+                // Everything that's here, no matter what the filters are.
                 export = CollectionExport(
                     of: place,
-                    nodes: nodes,
-                    cards: cards,
+                    nodes: allNodes,
+                    cards: allCards,
                     sorting: sorting,
                     grouping: grouping
                 )
@@ -379,7 +559,7 @@ struct CollectionNodeList: View {
 
     private var addMenu: some View {
         Menu("Add to \(place.library.name)", systemImage: "plus") {
-            Button("Scan Cards", systemImage: "camera") {
+            Button("Scan Cards", systemImage: "camera.viewfinder") {
                 navigator.scan = CollectionNavigator.Scan(destination: place)
             }
             Button("Search Cards", systemImage: "magnifyingglass") {

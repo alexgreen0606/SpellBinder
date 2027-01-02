@@ -63,6 +63,8 @@ nonisolated enum ScryfallClient {
         let pennyRank: Int?
         let facts: CardFacts
         let links: CardLinks
+        /// What's only needed to filter cards without Scryfall.
+        let traits: CardTraits
 
         private enum CodingKeys: String, CodingKey {
             case id, name, flavorName, oracleId, set, setName, collectorNumber, lang, finishes, prices
@@ -107,6 +109,7 @@ nonisolated enum ScryfallClient {
             toughness = facts.faces.first?.toughness.map(Self.number)
             self.facts = facts
             links = try CardLinks(from: decoder)
+            traits = try CardTraits(from: decoder)
             // Reversible cards only have an oracle ID on their faces.
             oracleID = try container.decodeIfPresent(UUID.self, forKey: .oracleId)
                 ?? sides.first?.oracleId
@@ -366,9 +369,10 @@ nonisolated enum ScryfallClient {
     }
 
     /// Where to load the first page of a set's cards from, by collector number. Includes tokens and everything else that
-    /// searches usually leave out.
-    static func cardsURL(of set: CardSet) -> URL {
-        searchURL(query: "set:\"\(set.code)\"", order: "set", unique: "prints").appending(queryItems: [
+    /// searches usually leave out, as long as they match `filters`.
+    static func cardsURL(of set: CardSet, filters: CardFilters = CardFilters()) -> URL {
+        let query = (["set:\"\(set.code)\""] + filters.terms).joined(separator: " ")
+        return searchURL(query: query, order: "set", unique: "prints").appending(queryItems: [
             URLQueryItem(name: "include_extras", value: "true"),
             URLQueryItem(name: "include_variations", value: "true"),
         ])

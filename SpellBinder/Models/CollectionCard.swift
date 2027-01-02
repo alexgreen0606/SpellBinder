@@ -19,6 +19,9 @@ final class CollectionCard: CardEntry {
     /// kept track of this.
     var dateAdded: Date?
     /// Whether it's among the favorites at the top of the collection, or the grails at the top of the lists.
+    ///
+    /// Always the same for every copy with the same `copyID` in a library, no matter where they are. Use `setFavorite` to change it,
+    /// and `shareFavorites` after adding, moving, or changing cards.
     var isFavorite: Bool = false
 
     /// Scryfall's ID for the printing.
@@ -48,14 +51,14 @@ final class CollectionCard: CardEntry {
     /// `nil` for cards without any. Counts anything that isn't a number, like `*`, as zero.
     var power: Double?
     var toughness: Double?
-    /// Empty if nobody knows. `nil` if it hasn't been loaded yet.
+    /// Empty if nobody knows.
     var artist: String?
     var imageURL: URL?
     /// A sharper version of the image at `imageURL`.
     var largeImageURL: URL?
     /// Just the artwork.
     var artURL: URL?
-    /// Whether the back has images of its own. `nil` if that isn't known yet.
+    /// Whether the back has images of its own.
     var hasBackImages: Bool?
     /// Like `imageURL`, but for the back.
     var backImageURL: URL?
@@ -141,7 +144,7 @@ final class CollectionCard: CardEntry {
         #Predicate { $0.printingID == printingID }
     }
 
-    /// Adds copies of a card to `place`.
+    /// Adds copies of a card to `place`. Use `shareFavorites` afterwards.
     @discardableResult
     static func add(
         _ card: ScryfallClient.CardResult,
@@ -165,7 +168,7 @@ final class CollectionCard: CardEntry {
     }
 
     /// Moves some of the copies to `newPlace`. Joins them with any that were added at the same time and are already
-    /// there. Returns the card that has them now.
+    /// there. Returns the card that has them now. Use `shareFavorites` afterwards.
     @discardableResult
     func move(_ movedQuantity: Int, to newPlace: CardPlace, in context: ModelContext) -> CollectionCard {
         guard place != newPlace else { return self }
@@ -191,6 +194,38 @@ final class CollectionCard: CardEntry {
         return movedCard
     }
 
+    /// Makes this and every other copy in the same library a favorite, or none of them.
+    func setFavorite(_ isFavorite: Bool, in context: ModelContext) {
+        self.isFavorite = isFavorite
+        guard let copyID,
+              let printings = try? context.fetch(
+                  FetchDescriptor(predicate: Self.isPrinting(withID: copyID.printingID))
+              )
+        else { return }
+        for copy in printings where copy.copyID == copyID && copy.library == library && copy.isFavorite != isFavorite {
+            copy.isFavorite = isFavorite
+        }
+    }
+
+    /// Makes every card in a library a favorite if another copy of it already is one.
+    static func shareFavorites(in library: CardLibrary, context: ModelContext) {
+        let libraryName = library.rawValue
+        let favorites = try? context.fetch(
+            FetchDescriptor<CollectionCard>(predicate: #Predicate { $0.isFavorite && $0.libraryName == libraryName })
+        )
+        let copyIDs = Set((favorites ?? []).compactMap(\.copyID))
+        guard !copyIDs.isEmpty else { return }
+        let printingIDs: [UUID?] = Array(Set(copyIDs.map(\.printingID)))
+        let others = try? context.fetch(
+            FetchDescriptor<CollectionCard>(predicate: #Predicate {
+                !$0.isFavorite && $0.libraryName == libraryName && printingIDs.contains($0.printingID)
+            })
+        )
+        for card in others ?? [] where card.copyID.map(copyIDs.contains) == true {
+            card.isFavorite = true
+        }
+    }
+
     /// Deletes some of the copies, or the card if there are none left.
     func remove(_ removedQuantity: Int, in context: ModelContext) {
         if removedQuantity < quantity {
@@ -211,12 +246,6 @@ final class CollectionCard: CardEntry {
         }
     }
 
-    /// Whether it was saved by an older version of the app that didn't know about every detail.
-    var isMissingDetails: Bool {
-        largeImageURL == nil || artURL == nil || foilTreatmentName == nil || rarityName == nil || hasBackImages == nil
-            || artist == nil
-    }
-
     /// Turns every copy into another printing, finish, or language.
     func setPrinting(_ card: ScryfallClient.CardResult, finish: CardFinish, language: CardLanguage) {
         printingID = card.id
@@ -228,10 +257,6 @@ final class CollectionCard: CardEntry {
         setCode = card.setCode
         setName = card.setName
         collectorNumber = card.collectorNumber
-        updateDetails(from: card)
-    }
-
-    func updateDetails(from card: ScryfallClient.CardResult) {
         foilTreatmentName = card.foilTreatment?.rawValue ?? ""
         releaseDate = card.releaseDate
         rarityName = card.rarityName

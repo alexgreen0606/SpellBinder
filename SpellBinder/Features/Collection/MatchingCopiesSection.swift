@@ -73,12 +73,11 @@ struct MatchingCopiesSection: View {
                     .listRowSeparator(.hidden)
                 }
             } header: {
-                CardGroupHeader(
+                CollapsibleHeader(
                     name: library == .collection
                         ? String(localized: "Matching owned copies")
                         : String(localized: "Matching listed copies"),
-                    quantity: rows.reduce(0) { $0 + quantity(of: $1).wrappedValue },
-                    selectedQuantity: 0,
+                    count: rows.reduce(0) { $0 + quantity(of: $1).wrappedValue },
                     isExpanded: isExpanded
                 ) {
                     withAnimation {

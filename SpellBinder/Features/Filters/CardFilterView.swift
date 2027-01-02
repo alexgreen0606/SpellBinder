@@ -1,11 +1,19 @@
 import SwiftUI
 
 extension View {
-    /// Lets the user change `filters` in a glass panel that slides up over the lower part of the screen. They only change
-    /// once the user confirms.
-    func cardFilterSheet(isPresented: Binding<Bool>, filters: Binding<CardFilters>) -> some View {
+    /// Lets the user change `filters` in a glass panel over the lower part of the screen, which zooms out of the view with
+    /// `sourceID`. They only change once it closes, however the user closes it. Only has the filters that `scope` allows.
+    func cardFilterSheet(
+        isPresented: Binding<Bool>,
+        filters: Binding<CardFilters>,
+        scope: CardFilterScope = .everything,
+        zoomingFrom sourceID: String,
+        in namespace: Namespace.ID
+    ) -> some View {
         sheet(isPresented: isPresented) {
-            CardFilterView(filters: filters)
+            CardFilterView(filters: filters, scope: scope)
+                .environment(\.cardFilterScope, scope)
+                .navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         }
     }
 }
@@ -28,26 +36,27 @@ private struct CardFilterView: View {
     ]
 
     @Binding var filters: CardFilters
+    let scope: CardFilterScope
 
-    @Environment(\.dismiss) private var dismiss
     @State private var draft: CardFilters
     @State private var path: [Destination] = []
+    @State private var showsAdvancedPages: Bool
 
-    init(filters: Binding<CardFilters>) {
+    init(filters: Binding<CardFilters>, scope: CardFilterScope) {
         _filters = filters
+        self.scope = scope
         _draft = State(initialValue: filters.wrappedValue)
+        // Otherwise the user wouldn't see what's already filtered by.
+        _showsAdvancedPages = State(
+            initialValue: filters.wrappedValue.activeCount(onAdvancedPagesIn: scope) > 0
+        )
     }
 
     var body: some View {
         NavigationStack(path: $path) {
             overview
-                .cardFilterPage(title: "Filters", onConfirm: confirm)
+                .cardFilterPage(title: "Filters")
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) {
-                            dismiss()
-                        }
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Reset") {
                             draft = CardFilters()
@@ -58,20 +67,24 @@ private struct CardFilterView: View {
                 .navigationDestination(for: Destination.self) { destination in
                     switch destination {
                     case .page(let page):
-                        CardFilterPageView(page: page, filters: $draft)
-                            .cardFilterPage(title: page.title, onConfirm: confirm)
+                        CardFilterPageView(page: page, filters: $draft, scope: scope)
+                            .cardFilterPage(title: page.title)
                     case .options(let field):
                         CardFilterOptionList(field: field, filters: $draft)
-                            .cardFilterPage(title: field.title, onConfirm: confirm)
+                            .cardFilterPage(title: field.title)
                     }
                 }
         }
         .softToolbars()
-        // It's only made of glass as long as it doesn't fill the screen.
-        .presentationDetents([.medium, .fraction(0.85)])
-        .presentationDragIndicator(.hidden)
-        .interactiveDismissDisabled()
+        .cardFilterPanelSize(minimumTypingHeight: minimumTypingHeight)
+        .presentationDragIndicator(.visible)
         .sensoryFeedback(.selection, trigger: draft.withoutTypedValues)
+        .onDisappear(perform: apply)
+    }
+
+    /// Leaves room for a text field and the button below it, or for a few of the options that were searched for.
+    private var minimumTypingHeight: CGFloat {
+        if case .options = path.last { 340 } else { 180 }
     }
 
     private var overview: some View {
@@ -79,48 +92,55 @@ private struct CardFilterView: View {
             ForEach(Self.commonSections, id: \.self) { section in
                 CardFilterSectionView(section: section, filters: $draft)
             }
-            Section {
-                ForEach(CardFilterPage.allCases, id: \.self) { page in
-                    NavigationLink(value: Destination.page(page)) {
-                        let count = draft.activeCount(on: page)
-                        LabeledContent {
-                            if count > 0 {
-                                Text(count, format: .number)
-                            }
-                        } label: {
-                            Label {
-                                Text(page.title)
-                            } icon: {
-                                Image(systemName: page.systemImage)
-                                    .foregroundStyle(.primary)
-                            }
+            links(to: CardFilterPage.pages(in: scope, isAdvanced: false))
+            CardFilterAdvancedHeader(
+                isExpanded: $showsAdvancedPages,
+                activeCount: draft.activeCount(onAdvancedPagesIn: scope)
+            )
+            if showsAdvancedPages {
+                links(to: CardFilterPage.pages(in: scope, isAdvanced: true))
+            }
+        }
+    }
+
+    private func links(to pages: [CardFilterPage]) -> some View {
+        Section {
+            ForEach(pages, id: \.self) { page in
+                NavigationLink(value: Destination.page(page)) {
+                    let count = draft.activeCount(on: page, in: scope)
+                    LabeledContent {
+                        if count > 0 {
+                            Text(count, format: .number)
+                        }
+                    } label: {
+                        Label {
+                            Text(page.title)
+                        } icon: {
+                            Image(systemName: page.systemImage)
+                                .foregroundStyle(.primary)
                         }
                     }
                 }
             }
-            .listRowBackground(CardFilterRowBackground())
         }
+        .listRowBackground(CardFilterRowBackground())
     }
 
-    private func confirm() {
-        filters = draft
-        dismiss()
+    private func apply() {
+        if filters != draft {
+            filters = draft
+        }
     }
 }
 
 private extension View {
-    /// Lets the panel's glass show through the page, and lets the user confirm from there.
-    func cardFilterPage(title: LocalizedStringResource, onConfirm: @escaping () -> Void) -> some View {
+    /// Lets the panel's glass show through the page.
+    func cardFilterPage(title: LocalizedStringResource) -> some View {
         scrollContentBackground(.hidden)
             .containerBackground(.clear, for: .navigation)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(Text(title))
             .toolbarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(role: .confirm, action: onConfirm)
-                }
-            }
     }
 }
 
@@ -136,28 +156,113 @@ extension EnvironmentValues {
     @Entry var cardFilterFocus: FocusState<Bool>.Binding?
 }
 
+private extension CardFilters {
+    func activeCount(on page: CardFilterPage, in scope: CardFilterScope) -> Int {
+        activeCount(in: page.sections(in: scope) + page.advancedSections(in: scope))
+    }
+
+    /// Leaves out the ones that are advanced, but on one of the other pages.
+    func activeCount(onAdvancedPagesIn scope: CardFilterScope) -> Int {
+        activeCount(in: CardFilterPage.pages(in: scope, isAdvanced: true).flatMap { page in
+            page.sections(in: scope) + page.advancedSections(in: scope)
+        })
+    }
+}
+
+/// Shows or hides the filters below it that aren't needed as often. Says how many of them do something, because they can be
+/// hidden.
+private struct CardFilterAdvancedHeader: View {
+    @Binding var isExpanded: Bool
+    let activeCount: Int
+
+    var body: some View {
+        Section {
+            Button {
+                withAnimation {
+                    isExpanded.toggle()
+                }
+            } label: {
+                CollapsibleHeaderLabel(
+                    name: String(localized: "Advanced"),
+                    count: activeCount > 0 ? Text(activeCount, format: .number) : nil,
+                    isExpanded: isExpanded
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(.isHeader)
+            .sensoryFeedback(.selection, trigger: isExpanded)
+            .listRowInsets(.vertical, 0)
+        }
+        // Isn't a filter itself.
+        .listRowBackground(Color.clear)
+        .listSectionSpacing(0)
+    }
+}
+
 private struct CardFilterPageView: View {
     let page: CardFilterPage
     @Binding var filters: CardFilters
+    let scope: CardFilterScope
 
     @FocusState private var isTyping: Bool
+    @State private var showsAdvanced: Bool
+
+    init(page: CardFilterPage, filters: Binding<CardFilters>, scope: CardFilterScope) {
+        self.page = page
+        _filters = filters
+        self.scope = scope
+        _showsAdvanced = State(
+            initialValue: filters.wrappedValue.activeCount(in: page.advancedSections(in: scope)) > 0
+        )
+    }
 
     var body: some View {
+        let advancedSections = page.advancedSections(in: scope)
         Form {
-            ForEach(page.sections, id: \.self) { section in
-                CardFilterSectionView(section: section, filters: $filters)
-            }
-        }
-        .environment(\.cardFilterFocus, $isTyping)
-        .toolbar {
-            // Number pads don't have a key for this, and the return key adds a line to longer text.
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Close Keyboard", systemImage: "keyboard.chevron.compact.down") {
-                    isTyping = false
+            sections(page.sections(in: scope))
+            if !advancedSections.isEmpty {
+                CardFilterAdvancedHeader(
+                    isExpanded: $showsAdvanced,
+                    activeCount: filters.activeCount(in: advancedSections)
+                )
+                if showsAdvanced {
+                    sections(advancedSections)
                 }
             }
         }
+        .environment(\.cardFilterFocus, $isTyping)
+        // A bar made for this, like `safeAreaBar`, would blur the filters behind it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isTyping {
+                closeKeyboardButton
+            }
+        }
+    }
+
+    private func sections(_ sections: [CardFilterSection]) -> some View {
+        ForEach(sections, id: \.self) { section in
+            CardFilterSectionView(section: section, filters: $filters)
+        }
+    }
+
+    /// Number pads don't have a key for this, and the return key adds a line to longer text.
+    private var closeKeyboardButton: some View {
+        Button {
+            isTyping = false
+        } label: {
+            Image(systemName: "checkmark")
+                .imageScale(.large)
+                .fontWeight(.semibold)
+                .fontDesign(.rounded)
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Close Keyboard")
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(8)
+        .padding(.top, 16)
     }
 }
 
@@ -211,8 +316,10 @@ private struct CardFilterSectionView: View {
 #Preview {
     @Previewable @State var filters = CardFilters()
     @Previewable @State var isPresented = true
+    @Previewable @Namespace var namespace
     Button("Filters") {
         isPresented = true
     }
-    .cardFilterSheet(isPresented: $isPresented, filters: $filters)
+    .matchedTransitionSource(id: "filters", in: namespace)
+    .cardFilterSheet(isPresented: $isPresented, filters: $filters, zoomingFrom: "filters", in: namespace)
 }

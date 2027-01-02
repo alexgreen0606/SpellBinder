@@ -4,7 +4,7 @@ import SwiftUI
 /// A sheet for moving nodes and cards to another place. Only cards can go to another library.
 struct TransferView: View {
     let items: CollectionItems
-    /// Where the items are now.
+    /// Where the items are now, or a place that they're all somewhere inside of.
     let source: CardPlace
     let onTransfer: () -> Void
 
@@ -22,6 +22,8 @@ struct TransferView: View {
             "Move \(items.noun.localizedCapitalized)",
             origin: DestinationChip(place: source, subtitle: "\(items.count) \(items.noun)"),
             source: source,
+            // Some of them aren't directly there yet.
+            canChooseSource: items.place != source,
             // A node can't go inside itself.
             excludedNodes: items.nodes
         ) { destination in
@@ -43,7 +45,7 @@ private extension CollectionItems {
             FetchDescriptor(predicate: CollectionNode.isDirectly(at: destination))
         )
         var sortedSiblings = (siblings ?? []).inManualOrder()
-        for node in nodes.inManualOrder() {
+        for node in nodes.inManualOrder() where node.place != destination {
             sortedSiblings.place(node, at: sortedSiblings.count)
             sortedSiblings.append(node)
             node.place = destination
@@ -51,6 +53,7 @@ private extension CollectionItems {
         for copies in copies {
             copies.card.move(copies.quantity, to: destination, in: context)
         }
+        CollectionCard.shareFavorites(in: destination.library, context: context)
         // Autosaving can take a while. If this fails, it still tries again.
         try? context.save()
     }

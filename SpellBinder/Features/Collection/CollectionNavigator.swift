@@ -5,8 +5,9 @@ import SwiftUI
 @Observable
 final class CollectionNavigator {
     enum Sheet: Identifiable {
-        /// Adds a card, starting with a place to add it to. Starts with the variants of a card if there is one.
-        case card(destination: CardPlace, card: TappedCard? = nil)
+        /// Adds a card, starting with a place to add it to. Starts with the variants of a card if there is one. The flight takes
+        /// that to its place among them.
+        case card(destination: CardPlace, card: TappedCard? = nil, flight: CardFlight? = nil)
         /// Adds a printing that's already chosen. Calls `onAdd` once it's added.
         case chosenCard(ScryfallClient.CardResult, onAdd: () -> Void)
         /// Changes every copy in a stack. Use `edit` to open this. `shownAs` is the ID of the stack that it
@@ -56,17 +57,22 @@ final class CollectionNavigator {
     private(set) var visit: Visit?
     /// The card that the list with it should find. `nil` again once it did.
     private(set) var revealedID: UUID?
-    /// The library that it's in.
-    private(set) var revealedLibrary = CardLibrary.collection
+    /// Where it's kept.
+    private(set) var revealedPlace = CardPlace(topLevelOf: .collection)
     /// Whether the list should scroll to the revealed card, instead of only looking for it on screen.
     private(set) var scrollsToRevealed = true
     /// Brings a flight to the revealed card. `nil` until the list has found it, or if it isn't on screen.
     @ObservationIgnored private var landing: ((CardFlight) -> Void)?
 
-    /// The nodes that are open in a library, each inside the one before it.
+    /// The nodes that are open in a library, each somewhere inside the one before it. Search results can skip the ones in between.
     subscript(pathIn library: CardLibrary) -> [CollectionNode] {
         get { paths[library] ?? [] }
         set { paths[library] = newValue }
+    }
+
+    /// Whether the last open page of a library is the one for `place`.
+    func isOpen(_ place: CardPlace) -> Bool {
+        self[pathIn: place.library].last == place.node
     }
 
     // MARK: - Notices
@@ -84,7 +90,7 @@ final class CollectionNavigator {
 
     /// Whether a notice should have a button. Not if its place is already open, or if leaving would lose something.
     func canOpen(_ target: Notice.Target) -> Bool {
-        let isOpen = scan == nil && openLibrary == target.library && self[pathIn: target.library] == target.path
+        let isOpen = scan == nil && openLibrary == target.library && self[pathIn: target.library].last == target.path.last
         return !isOpen && !hasScannedCards
     }
 
@@ -114,7 +120,7 @@ final class CollectionNavigator {
     /// Only for when the user asks to see the card. Sheets always go back to what opened them once they're done.
     func reveal(_ card: CollectionCard) {
         let place = card.place
-        if place.path != self[pathIn: place.library] {
+        if !isOpen(place) {
             withTransaction(\.disablesAnimations, true) {
                 self[pathIn: place.library] = place.path
             }
@@ -125,7 +131,7 @@ final class CollectionNavigator {
     private func find(_ card: CollectionCard, scrolls: Bool) {
         landing = nil
         scrollsToRevealed = scrolls
-        revealedLibrary = card.library
+        revealedPlace = card.place
         revealedID = card.uuid
     }
 
@@ -145,7 +151,9 @@ final class CollectionNavigator {
         close: @escaping () -> Void
     ) async {
         let place = card.place
-        guard openLibrary == place.library, self[pathIn: place.library] == place.path else {
+        // The open page can also have cards from further inside among its search results.
+        let openNode = self[pathIn: place.library].last
+        guard openLibrary == place.library, openNode == nil || place.path.contains(where: { $0 == openNode }) else {
             close()
             return
         }

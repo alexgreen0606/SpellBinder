@@ -1,8 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Cards that a `FavoritesSection` still has even if they aren't favorites. A card that's unfavorited while it's large is
-/// one of them until it closes, so that it can zoom back into its place and be favorited again.
+/// Cards that a `FavoritesSection` still has even if they aren't favorites. The ones that are unfavorited while a card is large
+/// are among them until that closes, so that they can zoom back into their place and be favorited again.
 ///
 /// Not a view's state, because the large card would update before it had the new one, and close.
 @Observable
@@ -21,19 +21,24 @@ struct FavoritesSection: View {
     /// Its own, because the list below can show the same cards.
     let presenter: CardPresenter
     let keptFavorites: KeptFavorites
+    /// Only shows the favorites that match these.
+    let filters: CardFilters
 
     @Environment(CardPrices.self) private var prices
     @Query private var cards: [CollectionCard]
 
-    init(library: CardLibrary, presenter: CardPresenter, keptFavorites: KeptFavorites) {
+    init(library: CardLibrary, presenter: CardPresenter, keptFavorites: KeptFavorites, filters: CardFilters) {
         self.library = library
         self.presenter = presenter
         self.keptFavorites = keptFavorites
+        self.filters = filters
         _cards = Query(filter: CollectionCard.isAnywhere(in: library))
     }
 
     var body: some View {
+        let matcher = CardFilterMatcher(filters)
         let favorites = CollectionCardStack.favorites(among: cards, keeping: keptFavorites.cardIDs, prices: prices)
+            .filter { matcher.matches(prices.filterable($0.card)) }
         if !favorites.isEmpty {
             Section {
                 ScrollView(.horizontal) {
@@ -59,9 +64,7 @@ struct FavoritesSection: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } header: {
-                // The image is part of the text, because VoiceOver would read it separately otherwise.
-                Text("\(library.favoritesImage) \(Text(library.favoritesName))")
-                    .accessibilityLabel(Text(library.favoritesName))
+                Text(library.favoritesName)
                     // Lines up with the first card.
                     .padding(.leading)
                     .listRowInsets(.leading, 0)
@@ -107,7 +110,7 @@ private struct FavoriteCard: View {
     }
 }
 
-/// Shows a card of a `FavoritesSection` large, with a button to unfavorite it. Takes up no space.
+/// Shows a card of a `FavoritesSection` large, with a button to unfavorite it and the others to swipe to. Takes up no space.
 ///
 /// Goes outside of the list, because a list can replace the row that something is presented from.
 struct LargeFavoriteCard: View {
@@ -116,22 +119,25 @@ struct LargeFavoriteCard: View {
     let presenter: CardPresenter
     /// The same as the section's.
     let keptFavorites: KeptFavorites
+    /// The same as the section's.
+    let filters: CardFilters
 
     @Environment(\.modelContext) private var modelContext
     @Environment(CardPrices.self) private var prices
     @Query private var cards: [CollectionCard]
 
-    init(library: CardLibrary, presenter: CardPresenter, keptFavorites: KeptFavorites) {
+    init(library: CardLibrary, presenter: CardPresenter, keptFavorites: KeptFavorites, filters: CardFilters) {
         self.library = library
         self.presenter = presenter
         self.keptFavorites = keptFavorites
+        self.filters = filters
         _cards = Query(filter: CollectionCard.isAnywhere(in: library))
     }
 
     var body: some View {
         Color.clear
-            .largeCard(presenter, actions: LargeCardActions(library: library, isFavorite: isFavorite)) { cardID in
-                favorite(with: cardID)?.largeCardItem(with: prices)
+            .largeCard(presenter, actions: LargeCardActions(library: library, setFavorite: setFavorite)) {
+                pages
             }
             .onChange(of: presenter.presentation == nil) { _, isClosed in
                 guard isClosed else { return }
@@ -141,25 +147,34 @@ struct LargeFavoriteCard: View {
             }
     }
 
+    private var pages: LargeCardPages {
+        let matcher = CardFilterMatcher(filters)
+        let favorites = CollectionCardStack.favorites(among: cards, keeping: keptFavorites.cardIDs, prices: prices)
+            .filter { matcher.matches(prices.filterable($0.card)) }
+        let favoritesByID = Dictionary(favorites.map { ($0.id, $0) }) { first, _ in first }
+        return LargeCardPages(
+            pages: favorites.map { LargeCardPages.Page(id: $0.id) },
+            isFavorite: { favoritesByID[$0]?.isFavorite ?? false }
+        ) { cardID in
+            favoritesByID[cardID]?.largeCardItem(with: prices)
+        }
+    }
+
     private func favorite(with id: UUID) -> CollectionCardStack? {
         CollectionCardStack.favorites(among: cards, keeping: keptFavorites.cardIDs, prices: prices)
             .first { $0.id == id }
     }
 
-    private func isFavorite(_ cardID: UUID) -> Binding<Bool> {
-        Binding {
-            favorite(with: cardID)?.isFavorite ?? false
-        } set: { isFavorite in
-            guard let stack = favorite(with: cardID) else { return }
-            keptFavorites.cardIDs = Set(stack.copies.map(\.uuid))
-            stack.setFavorite(isFavorite, in: modelContext)
-        }
+    private func setFavorite(_ cardID: UUID, _ isFavorite: Bool) {
+        guard let stack = favorite(with: cardID) else { return }
+        keptFavorites.cardIDs.formUnion(stack.copies.map(\.uuid))
+        stack.setFavorite(isFavorite, in: modelContext)
     }
 }
 
 private extension CollectionCardStack {
     /// The favorites and the cards with `keptIDs`, by what one copy is worth, highest first. Ones without a price go
-    /// last. Copies that are kept in different places count as one.
+    /// last. Copies of the same card in the same finish and language count as one, no matter where they're kept.
     static func favorites(
         among cards: [CollectionCard],
         keeping keptIDs: Set<UUID>,
@@ -178,20 +193,16 @@ private extension CollectionCardStack {
             }
         }
 
-        struct Printing: Hashable {
-            let id: UUID
-            let finishName: String
-        }
         var stacks: [CollectionCardStack] = []
-        var indices: [Printing: Int] = [:]
+        var indices: [CollectionCard.CopyID: Int] = [:]
         for (card, _) in sortedFavorites {
             // Without an ID, there's no telling whether two cards are the same.
-            let printing = card.printingID.map { Printing(id: $0, finishName: card.finishName) }
-            if let printing, let index = indices[printing] {
+            let copyID = card.copyID
+            if let copyID, let index = indices[copyID] {
                 stacks[index].copies.append(card)
             } else {
-                if let printing {
-                    indices[printing] = stacks.count
+                if let copyID {
+                    indices[copyID] = stacks.count
                 }
                 stacks.append(CollectionCardStack(card))
             }

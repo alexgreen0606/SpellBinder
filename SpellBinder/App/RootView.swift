@@ -68,7 +68,8 @@ struct RootView: View {
         // Not in a library's own view, because the sheets can be opened from other tabs too.
         .sheet(item: $navigator.sheet) { sheet in
             switch sheet {
-            case .card(let destination, let card): AddCardView(destination: destination, card: card)
+            case .card(let destination, let card, let flight):
+                AddCardView(destination: destination, card: card, flight: flight)
             case .chosenCard(let card, let onAdd): AddCardView(adding: card, onAdd: onAdd)
             case .editCard(let stack, let id, let flight): EditCardView(editing: stack, shownAs: id, flight: flight)
             case .node(let kind, let place): NodeFormView(adding: kind, to: place)
@@ -83,7 +84,7 @@ struct RootView: View {
         .environment(navigator)
         .onChange(of: navigator.revealedID) {
             if navigator.revealedID != nil {
-                selectedTab = RootTab(navigator.revealedLibrary)
+                selectedTab = RootTab(navigator.revealedPlace.library)
             }
         }
         .onChange(of: navigator.visit) {

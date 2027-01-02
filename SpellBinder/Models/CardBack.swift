@@ -27,7 +27,7 @@ extension ScryfallClient.CardResult {
 }
 
 extension CollectionCard {
-    /// `nil` if it's the same as on most cards, or if that isn't known yet.
+    /// `nil` if it's the same as on most cards, or if it's unknown which printing it is.
     var back: CardBack? {
         guard let printingID, let backImageURL else { return nil }
         return CardBack(printingID: printingID, url: backImageURL, largeURL: largeBackImageURL)

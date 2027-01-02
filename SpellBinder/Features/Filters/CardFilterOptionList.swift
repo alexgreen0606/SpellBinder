@@ -21,8 +21,8 @@ struct CardFilterOptionList: View {
 
     var body: some View {
         content
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
-            // Keeps the confirm button visible while searching.
+            .debouncedSearchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
+            // Keeps the title and the back button visible while searching.
             .searchPresentationToolbarBehavior(.avoidHidingContent)
             .autocorrectionDisabled()
             .task {

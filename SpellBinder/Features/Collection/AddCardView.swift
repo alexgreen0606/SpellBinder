@@ -124,6 +124,7 @@ struct AddCardView: View {
             to: draft.destination,
             in: modelContext
         )
+        CollectionCard.shareFavorites(in: draft.destination.library, context: modelContext)
         prices.update(from: [card])
         // Autosaving can take a while. If this fails, it still tries again.
         try? modelContext.save()

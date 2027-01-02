@@ -40,6 +40,7 @@ struct AddCardsView: View {
                 in: modelContext
             )
         }
+        CollectionCard.shareFavorites(in: destination.library, context: modelContext)
         // Autosaving can take a while. If this fails, it still tries again.
         try? modelContext.save()
     }

@@ -548,17 +548,15 @@ struct CardVariantCase: View {
     let onLoad: (Image) -> Void
 
     var body: some View {
-        GradedCard(details: variant.details, isSelected: isSelected ? true : nil) {
-            CardSidesView(
-                name: variant.name,
-                url: variant.url,
-                back: variant.back,
-                placeholder: placeholder,
-                shimmers: true,
-                isInSlot: true,
-                onLoad: onLoad
-            )
-        }
+        LoadingGradedCard(
+            details: variant.details,
+            isSelected: isSelected ? true : nil,
+            name: variant.name,
+            url: variant.url,
+            back: variant.back,
+            placeholder: placeholder,
+            onLoad: onLoad
+        )
     }
 }
 

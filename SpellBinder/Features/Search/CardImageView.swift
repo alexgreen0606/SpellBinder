@@ -1,20 +1,22 @@
 import SwiftUI
 
-/// A card's image at standard Magic card proportions. Leaves its space empty while the image loads, or
-/// shows the card's name if it fails.
+/// A card's image at standard Magic card proportions. Shimmers while the image loads, and shows the card's name if that
+/// fails.
 struct CardImageView: View {
     let name: String
     let url: URL?
     /// A sharper image that replaces the one at `url` once it loads.
     var largeURL: URL?
-    /// Shown until the image at `url` is ready.
+    /// Shown until the image at `url` is ready, instead of the shimmer.
     var placeholder: Image?
-    /// Whether it shimmers until then if there's no placeholder, instead of leaving its space empty.
-    var shimmers = false
+    /// Turn this off if something around it already shows that it's loading.
+    var shimmers = true
     /// Whether there's an `EmptyCardSlot` behind it until then.
     var isInSlot = false
     /// Called with the image once it loads, and again with the sharper one if there is one.
     var onLoad: (Image) -> Void = { _ in }
+    /// Called if the image at `url` doesn't load.
+    var onFail: () -> Void = {}
 
     var body: some View {
         AsyncImage(
@@ -34,15 +36,14 @@ struct CardImageView: View {
                             .padding(4)
                     }
                     .background { slot }
+                    .onAppear(perform: onFail)
             } else if let placeholder {
                 placeholder.resizable()
-            } else if shimmers {
+            } else if !shimmers {
+                Color.clear
+            } else {
                 Shimmer()
                     .background { slot }
-            } else if isInSlot {
-                EmptyCardSlot()
-            } else {
-                Color.clear
             }
         }
         .overlay {

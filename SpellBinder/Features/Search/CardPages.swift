@@ -17,18 +17,6 @@ final class CardPages {
         nextPage = firstPage.nextPage
     }
 
-    /// Loads one page after another, until there are `maxCount` more cards or it fails.
-    func loadMore(upTo maxCount: Int) async {
-        let targetCount = cards.count + maxCount
-        while hasMore, cards.count < targetCount {
-            // Scryfall limits how often it can be asked.
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            await loadMore()
-            if didFailToLoadMore { return }
-        }
-    }
-
     /// Loads the next page, unless there isn't one or it's already loading.
     func loadMore() async {
         guard !isLoading, let url = nextPage else { return }

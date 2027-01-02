@@ -23,18 +23,18 @@ struct CardGroupSection<Header: View>: View {
     /// Goes above the section.
     @ViewBuilder let header: Header
 
+    @Environment(CardPrices.self) private var prices
+
     var body: some View {
         let columnCount = CollectionCardGridRow.columnCount
         let isExpanded = !collapsedGroups.contains(group)
         let rowStarts = Array(stride(from: 0, to: group.stacks.count, by: columnCount))
         Section {
             Group {
-                if let name = group.name {
+                if group.name != nil {
                     // A row instead of the section's header, because the list can't scroll to those.
                     CardGroupHeader(
-                        name: name,
-                        quantity: group.quantity,
-                        selectedQuantity: selectedQuantity,
+                        summary: group.summary(selection: selection?.wrappedValue, prices: prices),
                         isExpanded: isExpanded
                     ) {
                         withAnimation {
@@ -73,24 +73,22 @@ struct CardGroupSection<Header: View>: View {
         .listSectionMargins(.horizontal, 0)
         .listSectionSpacing(group.name == nil ? .default : .custom(8))
     }
-
-    private var selectedQuantity: Int {
-        guard let selection = selection?.wrappedValue else { return 0 }
-        return group.stacks.lazy.flatMap(\.copies).reduce(0) { $0 + (selection[$1.id] ?? 0) }
-    }
 }
 
-extension ScrollViewProxy {
-    /// Goes back to the start after the cards were sorted or grouped in another way.
-    func scrollToFirstCard(of groups: [CardGroup]) async {
-        guard let group = groups.first else { return }
-        let row = group.name == nil
-            ? CardGridRowID.cards(groupID: group.id, start: 0)
-            : .groupHeader(group.id)
-        // The list doesn't scroll while its rows are changing.
-        try? await Task.sleep(for: .milliseconds(50))
-        withAnimation {
-            scrollTo(row, anchor: .top)
-        }
+extension CardGroup {
+    /// - Parameters:
+    ///   - selection: How many copies of each card are selected, or `nil` while they can't be.
+    func summary(selection: [CollectionCard.ID: Int]?, prices: CardPrices) -> CardGroupSummary {
+        CardGroupSummary(
+            name: name ?? "",
+            quantity: quantity,
+            selectedQuantity: selectedQuantity(in: selection),
+            value: prices.value(of: self)
+        )
+    }
+
+    private func selectedQuantity(in selection: [CollectionCard.ID: Int]?) -> Int {
+        guard let selection else { return 0 }
+        return stacks.lazy.flatMap(\.copies).reduce(0) { $0 + (selection[$1.id] ?? 0) }
     }
 }

@@ -30,13 +30,6 @@ struct CardGroup: Identifiable {
     var quantity: Int { stacks.reduce(0) { $0 + $1.quantity } }
 }
 
-/// The same for cards from Scryfall.
-struct CardResultGroup: Identifiable {
-    let id: String
-    let name: String?
-    let cards: [ScryfallClient.CardResult]
-}
-
 extension CardGrouping {
     /// What a card has in common with the others in its group.
     private struct Key {
@@ -55,35 +48,18 @@ extension CardGrouping {
     /// Splits cards that are already sorted into groups, and keeps their order in each. Only has groups with
     /// cards in them.
     func groups(of stacks: [CollectionCardStack], sorting: CardSorting) -> [CardGroup] {
-        split(stacks, sorting: sorting, traits: \.card.groupingTraits).map { id, name, stacks in
-            CardGroup(id: id, name: name, stacks: stacks)
-        }
-    }
-
-    /// The same for cards from Scryfall.
-    func groups(of cards: [ScryfallClient.CardResult], sorting: CardSorting) -> [CardResultGroup] {
-        split(cards, sorting: sorting, traits: \.groupingTraits).map { id, name, cards in
-            CardResultGroup(id: id, name: name, cards: cards)
-        }
-    }
-
-    private func split<Item>(
-        _ items: [Item],
-        sorting: CardSorting,
-        traits: (Item) -> CardGroupingTraits
-    ) -> [(id: String, name: String?, items: [Item])] {
         guard self != .ungrouped else {
-            return items.isEmpty ? [] : [(rawValue, nil, items)]
+            return stacks.isEmpty ? [] : [CardGroup(id: rawValue, name: nil, stacks: stacks)]
         }
-        var groups: [(key: Key, items: [Item])] = []
+        var groups: [(key: Key, stacks: [CollectionCardStack])] = []
         var indices: [String: Int] = [:]
-        for item in items {
-            let key = key(of: traits(item))
+        for stack in stacks {
+            let key = key(of: stack.card)
             if let index = indices[key.id] {
-                groups[index].items.append(item)
+                groups[index].stacks.append(stack)
             } else {
                 indices[key.id] = groups.count
-                groups.append((key, [item]))
+                groups.append((key, [stack]))
             }
         }
         if isOrdered(by: sorting.criterion) {
@@ -96,8 +72,8 @@ extension CardGrouping {
                 return first.key.name.localizedStandardCompare(second.key.name) == .orderedAscending
             }
         }
-        return groups.map { key, items in
-            ("\(rawValue).\(key.id)", key.name, items)
+        return groups.map { key, stacks in
+            CardGroup(id: "\(rawValue).\(key.id)", name: key.name, stacks: stacks)
         }
     }
 
@@ -112,7 +88,7 @@ extension CardGrouping {
         }
     }
 
-    private func key(of card: CardGroupingTraits) -> Key {
+    private func key(of card: CollectionCard) -> Key {
         switch self {
         case .ungrouped: .unknown
         case .set: Key(id: card.setCode, name: card.setName)
@@ -124,7 +100,7 @@ extension CardGrouping {
     }
 
     /// One group for each color, then one for cards with several, then one for cards without any.
-    private func colorKey(of card: CardGroupingTraits) -> Key {
+    private func colorKey(of card: CollectionCard) -> Key {
         guard let codes = card.colorCodes else { return .unknown }
         let colorCount = ManaColor.allCases.count
         if codes.isEmpty {
@@ -137,7 +113,7 @@ extension CardGrouping {
         return Key(id: codes, name: String(localized: ManaColor.allCases[index].name), rank: Double(index))
     }
 
-    private func manaValueKey(of card: CardGroupingTraits) -> Key {
+    private func manaValueKey(of card: CollectionCard) -> Key {
         guard let manaValue = card.manaValue else { return .unknown }
         // Some joke cards have half a mana in their cost.
         return Key(
@@ -147,78 +123,91 @@ extension CardGrouping {
         )
     }
 
-    private func rarityKey(of card: CardGroupingTraits) -> Key {
+    private func rarityKey(of card: CollectionCard) -> Key {
         guard let rarity = card.rarityName.flatMap(CardRarity.init(rawValue:)),
               let index = CardRarity.allCases.firstIndex(of: rarity)
         else { return .unknown }
         return Key(id: rarity.rawValue, name: String(localized: rarity.name), rank: Double(index))
     }
 
-    private func finishKey(of card: CardGroupingTraits) -> Key {
+    private func finishKey(of card: CollectionCard) -> Key {
         let finish = card.finish
         let index = CardFinish.allCases.firstIndex(of: finish) ?? 0
         return Key(id: finish.rawValue, name: String(localized: finish.name), rank: Double(index))
     }
 }
 
-/// Everything about a card that decides which group it's in.
-private struct CardGroupingTraits {
-    let setCode: String
-    let setName: String
-    let colorCodes: String?
-    let manaValue: Double?
-    let rarityName: String?
-    let finish: CardFinish
-}
-
-private extension CollectionCard {
-    var groupingTraits: CardGroupingTraits {
-        CardGroupingTraits(
-            setCode: setCode,
-            setName: setName,
-            colorCodes: colorCodes,
-            manaValue: manaValue,
-            rarityName: rarityName,
-            finish: finish
-        )
-    }
-}
-
-private extension ScryfallClient.CardResult {
-    var groupingTraits: CardGroupingTraits {
-        CardGroupingTraits(
-            setCode: setCode,
-            setName: setName,
-            colorCodes: colorCodes,
-            manaValue: manaValue,
-            rarityName: rarityName,
-            finish: defaultFinish
-        )
-    }
-}
-
 /// The groups whose cards are hidden, by their IDs.
 nonisolated struct CollapsedCardGroups: Equatable, Sendable {
-    private var ids: Set<String> = []
+    /// None at first. For when the user is looking for something in them.
+    static let none = CollapsedCardGroups(isCollapsedByDefault: false)
 
-    func contains(_ group: CardGroup) -> Bool { contains(group.id) }
-    func contains(_ id: CardGroup.ID) -> Bool { ids.contains(id) }
+    private let isCollapsedByDefault: Bool
+    /// The ones that the user expanded or collapsed.
+    private var toggledIDs: Set<String> = []
+
+    /// Starts with all of them.
+    init() {
+        self.init(isCollapsedByDefault: true)
+    }
+
+    private init(isCollapsedByDefault: Bool) {
+        self.isCollapsedByDefault = isCollapsedByDefault
+    }
+
+    /// Cards that aren't grouped can't be collapsed.
+    func contains(_ group: CardGroup) -> Bool { group.name != nil && contains(group.id) }
+    func contains(_ id: CardGroup.ID) -> Bool { toggledIDs.contains(id) != isCollapsedByDefault }
 
     mutating func toggle(_ group: CardGroup) { toggle(group.id) }
-    mutating func toggle(_ id: CardGroup.ID) { ids.formSymmetricDifference([id]) }
+    mutating func toggle(_ id: CardGroup.ID) { toggledIDs.formSymmetricDifference([id]) }
+}
+
+/// The groups whose cards are hidden on a page that can be searched.
+struct PageCollapsedGroups {
+    /// The ones while the user isn't searching.
+    var browsing = CollapsedCardGroups()
+    /// None for each new search, so that everything it finds is visible.
+    private var searching = CollapsedCardGroups.none
+
+    init(browsing: CollapsedCardGroups = CollapsedCardGroups()) {
+        self.browsing = browsing
+    }
+
+    subscript(isSearching isSearching: Bool) -> CollapsedCardGroups {
+        get { isSearching ? searching : browsing }
+        set {
+            if isSearching {
+                searching = newValue
+            } else {
+                browsing = newValue
+            }
+        }
+    }
+
+    mutating func didChangeSearch() {
+        searching = .none
+    }
+
+    /// Starts with an overview of the new groups, unless the user is looking for something in them.
+    mutating func didChangeGrouping() {
+        browsing = CollapsedCardGroups()
+        searching = .none
+    }
 }
 
 /// Only stored on this device, because syncing them would be wasteful.
 extension CollapsedCardGroups {
     init(savedFor place: CardPlace) {
-        ids = Set(UserDefaults.standard.stringArray(forKey: Self.key(for: place)) ?? [])
+        self.init()
+        toggledIDs = Set(UserDefaults.standard.stringArray(forKey: Self.key(for: place)) ?? [])
     }
 
     func save(for place: CardPlace) {
-        UserDefaults.standard.set(ids.isEmpty ? nil : ids.sorted(), forKey: Self.key(for: place))
+        UserDefaults.standard.set(toggledIDs.isEmpty ? nil : toggledIDs.sorted(), forKey: Self.key(for: place))
     }
 
     private static func key(for place: CardPlace) -> String {
-        "collapsedCardGroups.\(place.node?.uuid.uuidString ?? place.library.rawValue)"
+        "expandedCardGroups.\(place.node?.uuid.uuidString ?? place.library.rawValue)"
     }
 }

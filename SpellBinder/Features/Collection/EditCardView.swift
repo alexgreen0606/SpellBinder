@@ -156,6 +156,7 @@ struct EditCardView: View {
             prices.update(from: [card])
             // Doesn't animate, because the card can't fly to a place that's still moving.
             copies = stack.update(to: card, with: draft, in: modelContext)
+            CollectionCard.shareFavorites(in: draft.destination.library, context: modelContext)
             // Autosaving can take a while. If this fails, it still tries again.
             try? modelContext.save()
         }

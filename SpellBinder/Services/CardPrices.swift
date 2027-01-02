@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import SwiftData
 
-/// The latest known prices of the cards in the collection and the lists, and how popular they are.
+/// The latest known prices of the cards in the collection and the lists, how popular they are, and everything else that they
+/// can be filtered by.
 ///
 /// Only kept on this device, because syncing every change would be wasteful.
 @Observable
@@ -10,8 +11,7 @@ final class CardPrices {
     private struct Entry: Codable {
         /// The market price in US dollars of each finish that has one.
         let prices: [CardFinish: Decimal]
-        /// `nil` if an older version of the app saved this, which didn't know about anything below either.
-        let euroPrices: [CardFinish: Decimal]?
+        let euroPrices: [CardFinish: Decimal]
         let ticketPrice: Decimal?
         let edhrecRank: Int?
         let pennyRank: Int?
@@ -27,13 +27,20 @@ final class CardPrices {
         }
 
         /// Prices change about once a day.
-        var isOutdated: Bool { euroPrices == nil || date.timeIntervalSinceNow < -24 * 60 * 60 }
+        var isOutdated: Bool { date.timeIntervalSinceNow < -24 * 60 * 60 }
     }
 
     private static let fileURL = URL.cachesDirectory.appending(path: "CardPrices.json")
 
+    /// In a file of their own, because they're much larger than the prices, and are only needed for filters.
+    private nonisolated static let traitsURL = URL.cachesDirectory.appending(path: "CardTraits.json")
+
     /// By the printing's ID.
     private var entries: [UUID: Entry]
+    /// The same. Only for the user's own cards.
+    private var traits: [UUID: CardTraits] = [:]
+    /// Whether the saved ones are there.
+    @ObservationIgnored private var hasLoadedTraits = false
 
     init() {
         let data = try? Data(contentsOf: Self.fileURL)
@@ -47,7 +54,7 @@ final class CardPrices {
 
     /// The same in euros.
     func euroPrice(of card: CollectionCard) -> Decimal? {
-        entry(of: card)?.euroPrices?[card.finish]
+        entry(of: card)?.euroPrices[card.finish]
     }
 
     /// What it's worth on Magic Online, in event tickets.
@@ -59,6 +66,37 @@ final class CardPrices {
     /// The same for Penny Dreadful decks.
     func pennyRank(of card: CollectionCard) -> Int? { entry(of: card)?.pennyRank }
 
+    /// Everything that the card can be filtered by.
+    func filterable(_ card: CollectionCard) -> FilterableCard {
+        FilterableCard(
+            traits: traits(of: card),
+            colorCodes: card.colorCodes,
+            manaValue: card.manaValue,
+            power: card.power,
+            toughness: card.toughness,
+            rarityName: card.rarityName,
+            setCode: card.setCode,
+            collectorNumber: card.collectorNumber,
+            releaseDate: card.releaseDate,
+            artist: card.artist,
+            finish: card.finish,
+            languageCode: card.languageCode,
+            dollars: price(of: card),
+            euros: euroPrice(of: card),
+            tickets: ticketPrice(of: card),
+            edhrecRank: edhrecRank(of: card)
+        )
+    }
+
+    /// Whether the card may not match some filters just because not everything about it has loaded yet.
+    func isMissingTraits(of card: CollectionCard) -> Bool {
+        card.printingID != nil && traits(of: card) == nil
+    }
+
+    private func traits(of card: CollectionCard) -> CardTraits? {
+        card.printingID.flatMap { traits[$0] }
+    }
+
     /// The same for each finish of that card's variant that has a price.
     func prices(ofVariant card: CollectionCard) -> [CardFinish: Decimal] {
         entry(of: card)?.prices ?? [:]
@@ -68,42 +106,48 @@ final class CardPrices {
         card.printingID.flatMap { entries[$0] }
     }
 
-    /// What every copy of every card in a node is worth in US dollars, including the ones in nodes inside
-    /// it. Leaves out cards without a price, and is `nil` if there's nothing to add up.
-    func value(of node: CollectionNode) -> Decimal? {
-        let cardValues = (node.cards ?? []).compactMap { card in
-            price(of: card).map { $0 * Decimal(card.quantity) }
-        }
-        let values = cardValues + (node.children ?? []).compactMap(value)
-        return values.isEmpty ? nil : values.reduce(0, +)
-    }
-
-    /// Loads any prices and details that are missing or outdated, a batch at a time. Keeps the old ones if
-    /// that fails.
+    /// Loads any prices and traits that are missing or outdated, a batch at a time. Keeps the old ones if that fails.
     func refresh(for cards: [CollectionCard]) async {
-        let outdatedCards = cards.filter { card in
-            guard let id = card.printingID else { return false }
-            return entries[id]?.isOutdated ?? true || card.isMissingDetails
+        await loadTraits()
+        let outdatedIDs = Set(cards.compactMap(\.printingID)).filter { id in
+            entries[id]?.isOutdated ?? true || traits[id] == nil
         }
-        let cardsByID = Dictionary(grouping: outdatedCards, by: \.printingID)
-        var ids = cardsByID.keys.compactMap(\.self)[...]
+        guard !outdatedIDs.isEmpty else { return }
+        defer { saveTraits() }
+        var ids = Array(outdatedIDs)[...]
         while !ids.isEmpty {
             let batch = Array(ids.prefix(ScryfallClient.maxIDCount))
             ids = ids.dropFirst(batch.count)
             guard let results = try? await ScryfallClient.cards(ids: batch) else { return }
 
             update(from: results)
-            for result in results {
-                for card in cardsByID[result.id] ?? [] {
-                    // It may have been deleted while this was loading.
-                    guard card.modelContext != nil, card.isMissingDetails else { continue }
-                    card.updateDetails(from: result)
-                }
-            }
+            traits.merge(results.map { ($0.id, $0.traits) }) { $1 }
             if !ids.isEmpty {
                 // Scryfall limits how often it can be asked.
                 try? await Task.sleep(for: .milliseconds(500))
             }
+        }
+    }
+
+    /// Not when the app starts, because there can be a lot of them.
+    private func loadTraits() async {
+        guard !hasLoadedTraits else { return }
+        let savedTraits = await Self.savedTraits()
+        // Another refresh could have been faster.
+        traits.merge(savedTraits) { current, _ in current }
+        hasLoadedTraits = true
+    }
+
+    @concurrent
+    private nonisolated static func savedTraits() async -> [UUID: CardTraits] {
+        guard let data = try? Data(contentsOf: traitsURL) else { return [:] }
+        return (try? JSONDecoder().decode([UUID: CardTraits].self, from: data)) ?? [:]
+    }
+
+    private func saveTraits() {
+        let traits = traits
+        Task.detached(priority: .utility) {
+            try? JSONEncoder().encode(traits).write(to: Self.traitsURL, options: .atomic)
         }
     }
 
